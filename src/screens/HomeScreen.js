@@ -26,15 +26,16 @@ import {
 } from '../database/habitService';
 import {
   getFullStats, awardPerfectDayIfEligible,
-  checkAndAwardStreakFreeze, checkMilestone,
+  checkAndAwardStreakFreeze, checkMilestone, runPostCheckin,
 } from '../services/gamificationService';
 import { sendDailyWhatsApp, shouldShowDailyPrompt } from '../services/whatsappService';
 import { getTodayMood, shouldShowWeeklyReflection } from '../database/moodService';
 import { isWFOMode, applyWFOSkipsForToday, getActiveRecovery, offerStreakRecovery, progressRecovery } from '../services/wfoService';
 import { generateInsights } from '../services/insightsService';
-import { scheduleDangerZoneAlert } from '../services/notificationService';
+import { scheduleDangerZoneAlert, scheduleConfigurableNotifications } from '../services/notificationService';
 import { setSetting } from '../database/habitService';
 import DailyIntentScreen from './DailyIntentScreen';
+import DailyWinModal from '../components/DailyWinModal';
 
 // ── SIP Category Definitions ──────────────────────────────────────────
 const CATEGORY_CONFIG = {
@@ -119,6 +120,7 @@ const HomeScreen = ({ navigation }) => {
   const [reorderHabitList, setReorderHabitList] = useState([]);
   const [savingOrder,      setSavingOrder]      = useState(false);
   const [todayInsight,     setTodayInsight]     = useState(null);
+  const [winModal,         setWinModal]         = useState({ visible: false, tier: 0, streak: 0, done: 0, total: 0 });
 
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const shloka   = getGreetingShloka();
@@ -220,15 +222,28 @@ const HomeScreen = ({ navigation }) => {
 
   const _afterCheckIn = async (habitId) => {
     await _loadData();
+
+    let res = {};
+    try { res = await runPostCheckin(habitId); } catch {}
+
+    // Danger-zone alert for break habits at streak day 2–3
     try {
-      const s   = await getStreak(habitId);
-      const hit = await checkMilestone(habitId, s.current);
-      // Danger zone alert for break habits at streak day 2 or 3
       const habit = habits.find(h => h.id === habitId);
-      if (habit?.type === 'break' && (s.current === 2 || s.current === 3)) {
-        scheduleDangerZoneAlert(s.current, habit.name).catch(() => {});
+      if (habit?.type === 'break') {
+        const s = await getStreak(habitId);
+        if (s.current === 2 || s.current === 3) {
+          scheduleDangerZoneAlert(s.current, habit.name).catch(() => {});
+        }
       }
-      if (hit) {
+    } catch {}
+
+    // Keep {streak} in the scheduled notifications current
+    scheduleConfigurableNotifications().catch(() => {});
+
+    // Milestone celebration
+    if (res.milestone) {
+      const hit = res.milestone;
+      try {
         const { getShloka, getMilestoneContext } = require('../constants/shlokas');
         const ms = getShloka(getMilestoneContext(hit.days));
         Alert.alert(
@@ -236,22 +251,20 @@ const HomeScreen = ({ navigation }) => {
           `${hit.desc}\n\n+${hit.xp} XP\n\n${ms.sanskrit}\n"${ms.meaning}"\n— ${ms.reference}`,
           [{ text: '🔱 Jai ho' }]
         );
-      }
-    } catch {}
-    try {
-      const perfect = await awardPerfectDayIfEligible();
-      if (perfect) {
-        const gam = await getFullStats();
-        navigation.navigate('Celebration', { xpEarned: gam.totalXP, perfectDay: true, alterEgo });
-        return;
-      }
-    } catch {}
-    const all   = await getAllHabits();
-    const today = await getTodayCheckins();
-    const done  = today.filter(c => c.status === 'done' || c.status === 'resisted').length;
-    if (done === all.length && all.length > 0) {
+      } catch {}
+    }
+
+    // Tiered daily win
+    if (res.winTier === 2) {
       const gam = await getFullStats();
-      navigation.navigate('Celebration', { xpEarned: gam.totalXP, perfectDay: false, alterEgo });
+      navigation.navigate('Celebration', { xpEarned: gam.totalXP, perfectDay: !!res.perfectDay, alterEgo });
+      return;
+    }
+    if (res.winTier === 0 || res.winTier === 1) {
+      setWinModal({
+        visible: true, tier: res.winTier,
+        streak: res.sadhana?.current || 0, done: res.doneToday, total: res.totalToday,
+      });
     }
   };
 
@@ -513,6 +526,15 @@ const HomeScreen = ({ navigation }) => {
         />
       )}
 
+      <DailyWinModal
+        visible={winModal.visible}
+        tier={winModal.tier}
+        streak={winModal.streak}
+        done={winModal.done}
+        total={winModal.total}
+        onClose={() => setWinModal(w => ({ ...w, visible: false }))}
+      />
+
       <Animated.ScrollView
         style={{ opacity: fadeAnim }}
         contentContainerStyle={{ paddingBottom: 20 }}
@@ -550,11 +572,46 @@ const HomeScreen = ({ navigation }) => {
           )}
         </View>
 
-        {/* ── SOS + Read row ── */}
+        {/* ── Sadhana Streak — the one that counts ── */}
+        {!reorderMode && gamStats?.sadhana && (
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => navigation.navigate('QuickLog')}
+            style={{
+              marginHorizontal: Spacing.xl, marginBottom: Spacing.md,
+              backgroundColor: colors.goldAlpha15, borderRadius: Radius.xl,
+              borderWidth: 1, borderColor: colors.gold + '55',
+              paddingVertical: Spacing.lg, paddingHorizontal: Spacing.xl,
+              flexDirection: 'row', alignItems: 'center', gap: Spacing.lg,
+            }}
+          >
+            <Text style={{ fontSize: 40, fontWeight: '800', color: colors.gold, lineHeight: 46 }}>
+              {gamStats.sadhana.current}
+            </Text>
+            <View style={{ flex: 1 }}>
+              <Text style={{ ...Typography.caption2, color: colors.gold, letterSpacing: 2, fontWeight: '700' }}>
+                ☸ SADHANA STREAK
+              </Text>
+              <Text style={{ ...Typography.subheadline, color: colors.textPrimary, marginTop: 3 }}>
+                {gamStats.sadhana.current === 0
+                  ? 'Log anything today to begin'
+                  : gamStats.sadhana.loggedToday
+                  ? 'Logged today. The chain holds.'
+                  : 'Not logged yet — protect the chain'}
+              </Text>
+              <Text style={{ ...Typography.caption1, color: colors.textDim, marginTop: 2 }}>
+                Best {gamStats.sadhana.best} · showing up is the win
+              </Text>
+            </View>
+            <Text style={{ color: colors.gold, fontSize: 22, fontWeight: '300' }}>›</Text>
+          </TouchableOpacity>
+        )}
+
+        {/* ── SOS + Quick Log + Read row ── */}
         {!reorderMode && (
           <View style={{ flexDirection: 'row', gap: Spacing.md, marginHorizontal: Spacing.xl, marginBottom: Spacing.md }}>
             <TouchableOpacity
-              style={{ flex: 1.6, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: '#FF453A18', borderRadius: Radius.lg, borderWidth: 1, borderColor: '#FF453A40', paddingVertical: 14 }}
+              style={{ flex: 1.3, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#FF453A18', borderRadius: Radius.lg, borderWidth: 1, borderColor: '#FF453A40', paddingVertical: 14 }}
               onPress={() => navigation.navigate('SOS')}
               activeOpacity={0.8}
             >
@@ -565,7 +622,18 @@ const HomeScreen = ({ navigation }) => {
               </View>
             </TouchableOpacity>
             <TouchableOpacity
-              style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: colors.backgroundCard, borderRadius: Radius.lg, borderWidth: 1, borderColor: colors.separator, paddingVertical: 14 }}
+              style={{ flex: 1.3, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: colors.goldAlpha15, borderRadius: Radius.lg, borderWidth: 1, borderColor: colors.gold + '40', paddingVertical: 14 }}
+              onPress={() => navigation.navigate('QuickLog')}
+              activeOpacity={0.8}
+            >
+              <Text style={{ fontSize: 18 }}>⚡</Text>
+              <View>
+                <Text style={{ ...Typography.subheadline, color: colors.gold, fontWeight: '700' }}>Log</Text>
+                <Text style={{ ...Typography.caption2, color: colors.textDim }}>20 seconds</Text>
+              </View>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: colors.backgroundCard, borderRadius: Radius.lg, borderWidth: 1, borderColor: colors.separator, paddingVertical: 14 }}
               onPress={() => navigation.navigate('Motivation')}
               activeOpacity={0.8}
             >
@@ -699,9 +767,9 @@ const HomeScreen = ({ navigation }) => {
             </View>
             <View style={{ width: 1, height: 60, backgroundColor: colors.separator, marginHorizontal: 8 }} />
             <View style={{ flex: 1, alignItems: 'center', gap: 6 }}>
-              <Text style={{ ...Typography.caption2, color: colors.textDim, letterSpacing: 2 }}>KARMA</Text>
-              <Text style={{ fontSize: 24, fontWeight: '700', color: colors.blue }}>{gamStats?.karmaScore || 0}</Text>
-              <Text style={{ ...Typography.caption1, color: colors.textDim }}>/1000</Text>
+              <Text style={{ ...Typography.caption2, color: colors.textDim, letterSpacing: 2 }}>MOMENTUM</Text>
+              <Text style={{ fontSize: 24, fontWeight: '700', color: colors.blue }}>{gamStats?.momentum || 0}</Text>
+              <Text style={{ ...Typography.caption1, color: colors.textDim }}>7-day</Text>
             </View>
           </View>
         )}
@@ -736,7 +804,7 @@ const HomeScreen = ({ navigation }) => {
             <View style={{ gap: 5 }}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                 <Text style={{ ...Typography.caption1, color: kt?.color || colors.blue, fontWeight: '600' }}>
-                  ☸ Karma — {gamStats.karmaScore} · {kt?.icon} {kt?.title}
+                  ☸ Karma (30-day) — {gamStats.karmaScore} · {kt?.icon} {kt?.title}
                 </Text>
                 {kt?.nextTitle && (
                   <Text style={{ ...Typography.caption2, color: colors.textDim }}>

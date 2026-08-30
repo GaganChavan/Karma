@@ -20,17 +20,34 @@ const _localDate = (d) => {
 };
 const _today = () => _localDate(new Date());
 
-// Days elapsed since APP_BIRTH (0 on birth day, 1 the day after, etc.)
+// ── Season start — the reset point. All visible metrics count from here. ──
+// Cached after first read; call clearSeasonCache() after a mid-session reset.
+let _seasonStartCache = null;
+export const getSeasonStart = async () => {
+  if (_seasonStartCache) return _seasonStartCache;
+  try {
+    const v = await getSetting('season_start');
+    _seasonStartCache = (v && /^\d{4}-\d{2}-\d{2}$/.test(v)) ? v : APP_BIRTH;
+  } catch {
+    _seasonStartCache = APP_BIRTH;
+  }
+  return _seasonStartCache;
+};
+export const clearSeasonCache = () => { _seasonStartCache = null; };
+
+// Days elapsed since the season start (0 on reset day, 1 the day after, etc.)
 // Used to time-gate karma titles and karma journey badges.
+// Sync — uses the warm season cache if available, else APP_BIRTH.
 const _daysSinceBirth = () => {
-  const birth = new Date(APP_BIRTH + 'T00:00:00');
-  return Math.max(0, Math.floor((new Date() - birth) / 86400000));
+  const start = new Date((_seasonStartCache || APP_BIRTH) + 'T00:00:00');
+  return Math.max(0, Math.floor((new Date() - start) / 86400000));
 };
 
 // ── XP VALUES ─────────────────────────────────────────────────────────
 export const XP_VALUES = {
   habit_done:        1,
   habit_resisted:    2,
+  showed_up:         1,   // first real log of the day — rewards showing up
   habit_undo_done:  -1,
   habit_undo_resist:-2,
   skipped:           0,
@@ -273,16 +290,19 @@ export const getHabitMilestones = async (habitId) => {
 // ── KARMA SCORE (0–1000) ──────────────────────────────────────────────
 // FIX: was today.toISOString().split('T')[0] and winStart.toISOString()...
 // FIX: WFO mode now excluded (mirrors checkPerfectDay); N+1 queries → 2 queries
-export const getKarmaScore = async () => {
+export const getKarmaScore = async (windowDays = 30) => {
   try {
     const db       = await getDatabase();
     const today    = new Date();
     const todayStr = _today();  // TIMEZONE FIX
 
     const winStart = new Date(today);
-    winStart.setDate(today.getDate() - 29);
-    const winStartStr          = _localDate(winStart);  // TIMEZONE FIX
-    const effectiveWindowStart = winStartStr > APP_BIRTH ? winStartStr : APP_BIRTH;
+    winStart.setDate(today.getDate() - (windowDays - 1));
+    const winStartStr = _localDate(winStart);  // TIMEZONE FIX
+    // Floor the window at the later of APP_BIRTH and the current season start
+    const seasonStart = await getSeasonStart();
+    const floorDate   = seasonStart > APP_BIRTH ? seasonStart : APP_BIRTH;
+    const effectiveWindowStart = winStartStr > floorDate ? winStartStr : floorDate;
 
     // WFO fix: exclude WFO-skippable habits when WFO mode is on (mirrors checkPerfectDay)
     const wfoMode = (await getSetting('wfo_mode')) === 'true';
@@ -347,6 +367,111 @@ export const getKarmaScore = async () => {
     console.warn('getKarmaScore:', e.message);
     return 0;
   }
+};
+
+// ── MOMENTUM (7-day rate, 0–1000) — fast-moving, daily-motivation number ──
+export const getMomentum = async () => getKarmaScore(7);
+
+// ── SADHANA STREAK ────────────────────────────────────────────────────
+// Consecutive days (since season start) on which ANY real check-in was
+// logged — done/missed/slip/resisted/skipped all count, only 'auto_skipped'
+// (system-marked silence) does not. Today not-yet-logged does not break it.
+export const getSadhanaStreak = async () => {
+  try {
+    const db          = await getDatabase();
+    const seasonStart = await getSeasonStart();
+    const rows = await db.getAllAsync(
+      `SELECT DISTINCT date FROM checkins
+       WHERE status != 'auto_skipped' AND date >= ? ORDER BY date DESC`,
+      [seasonStart]
+    ) || [];
+    const logged      = new Set(rows.map(r => r.date));
+    const today       = _today();
+    const loggedToday = logged.has(today);
+
+    let current = 0;
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    if (!loggedToday) d.setDate(d.getDate() - 1);  // grace — day not over yet
+    while (true) {
+      const ds = _localDate(d);
+      if (ds < seasonStart) break;
+      if (!logged.has(ds)) break;
+      current++;
+      d.setDate(d.getDate() - 1);
+    }
+
+    const prevBest = parseInt((await getSetting('sadhana_best')) || '0', 10);
+    const best     = Math.max(prevBest, current);
+    if (best !== prevBest) { try { await setSetting('sadhana_best', String(best)); } catch {} }
+
+    return { current, best, loggedToday };
+  } catch (e) {
+    console.warn('getSadhanaStreak:', e.message);
+    return { current: 0, best: 0, loggedToday: false };
+  }
+};
+
+// ── POST-CHECKIN PIPELINE ────────────────────────────────────────────
+// Run once after every check-in (Home + Quick Log). Handles this habit's
+// milestone, the perfect-day award, and decides which daily-win tier to
+// surface (each tier fires at most once per day):
+//   0 → first real log today   1 → ≥50% of today's habits   2 → perfect day
+export const runPostCheckin = async (habitId) => {
+  const out = {
+    milestone: null, perfectDay: false, winTier: null,
+    sadhana: { current: 0, best: 0, loggedToday: false },
+    doneToday: 0, totalToday: 0,
+  };
+  try {
+    const db = await getDatabase();
+
+    try {
+      const { getStreak } = require('../database/habitService');
+      const s = await getStreak(habitId);
+      out.milestone = await checkMilestone(habitId, s.current);
+    } catch {}
+
+    try { out.perfectDay = await awardPerfectDayIfEligible(); } catch {}
+
+    const today   = _today();
+    const wfoMode = (await getSetting('wfo_mode')) === 'true';
+    const habits  = await db.getAllAsync(
+      `SELECT id FROM habits WHERE is_active = 1 AND is_paused = 0${wfoMode ? ' AND is_wfo_skip = 0' : ''}`
+    ) || [];
+    out.totalToday = habits.length;
+    if (habits.length) {
+      const ids = habits.map(h => h.id);
+      const ph  = ids.map(() => '?').join(',');
+      const r   = await db.getFirstAsync(
+        `SELECT COUNT(*) c FROM checkins
+         WHERE habit_id IN (${ph}) AND date = ? AND status IN ('done','resisted')`,
+        [...ids, today]
+      );
+      out.doneToday = r?.c || 0;
+    }
+
+    out.sadhana = await getSadhanaStreak();
+
+    const ratio    = out.totalToday ? out.doneToday / out.totalToday : 0;
+    const showedUp = await getSetting('last_showed_up_date');
+    if (out.perfectDay || ratio >= 1) {
+      out.winTier = 2;
+    } else if (ratio >= 0.5) {
+      if ((await getSetting('win_t1_date')) !== today) {
+        await setSetting('win_t1_date', today);
+        out.winTier = 1;
+      }
+    } else if (showedUp === today) {
+      if ((await getSetting('win_t0_date')) !== today) {
+        await setSetting('win_t0_date', today);
+        out.winTier = 0;
+      }
+    }
+  } catch (e) {
+    console.warn('runPostCheckin:', e.message);
+  }
+  return out;
 };
 
 // Get XP earned from a specific habit
@@ -563,11 +688,14 @@ export const checkAndAwardStreakFreeze = async () => {
 // ── FULL STATS ─────────────────────────────────────────────────────────
 export const getFullStats = async () => {
   try {
-    const [xpStr, karmaScore, freezeCount, goalName] = await Promise.all([
+    await getSeasonStart();  // warm the cache so _daysSinceBirth() is season-relative
+    const [xpStr, karmaScore, momentum, freezeCount, goalName, sadhana] = await Promise.all([
       getSetting('total_xp'),
-      getKarmaScore(),
+      getKarmaScore(30),
+      getKarmaScore(7),
       getStreakFreezeCount(),
       getSetting('goal_name'),
+      getSadhanaStreak(),
     ]);
     const daysSinceBirth = _daysSinceBirth();
     const totalXP    = parseInt(xpStr || '0');
@@ -575,7 +703,10 @@ export const getFullStats = async () => {
     const gn         = goalName || GOAL_NAME;
     const karmaTitle = getKarmaTitle(karmaScore, gn, daysSinceBirth);
     checkAndAwardJourneyBadges(karmaScore, daysSinceBirth).catch(() => {});
-    return { totalXP, levelInfo, karmaScore, karmaTitle, freezeCount, goalName: gn, daysSinceBirth };
+    return {
+      totalXP, levelInfo, karmaScore, momentum, karmaTitle, freezeCount,
+      goalName: gn, daysSinceBirth, daysSinceSeason: daysSinceBirth, sadhana,
+    };
   } catch (e) {
     console.warn('getFullStats:', e.message);
     const daysSinceBirth = _daysSinceBirth();
@@ -583,9 +714,12 @@ export const getFullStats = async () => {
       totalXP:    0,
       levelInfo:  getLevelFromXP(0),
       karmaScore: 0,
+      momentum:   0,
       karmaTitle: getKarmaTitle(0, null, daysSinceBirth),
       freezeCount: 0,
       daysSinceBirth,
+      daysSinceSeason: daysSinceBirth,
+      sadhana: { current: 0, best: 0, loggedToday: false },
     };
   }
 };

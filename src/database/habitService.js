@@ -344,6 +344,11 @@ export const checkIn = async (habitId, status, note = null, slipCount = 0) => {
         await awardXPForHabit(habitId, xpChange, reason);
       }
     }
+
+    // Sadhana streak reward — first real log of the day (not system auto-skip)
+    if (status !== 'auto_skipped') {
+      await _awardShowedUpIfFirstToday(db, today);
+    }
   } catch (error) {
     if (
       error.message.includes('Invalid status') ||
@@ -351,6 +356,24 @@ export const checkIn = async (habitId, status, note = null, slipCount = 0) => {
       error.message.includes('under 300')
     ) { throw error; }
     throw new Error(`Check-in failed: ${error.message}`);
+  }
+};
+
+// Sadhana "showed up" reward — +1 XP the first time any real check-in is
+// logged on a given day. Guarded by 'last_showed_up_date' so it fires once.
+const _awardShowedUpIfFirstToday = async (db, today) => {
+  try {
+    const last = await getSetting('last_showed_up_date');
+    if (last === today) return;
+    await setSetting('last_showed_up_date', today);
+    const current = parseInt((await getSetting('total_xp')) || '0', 10);
+    await setSetting('total_xp', String(current + 1));
+    await db.runAsync(
+      'INSERT INTO xp_log (habit_id, xp, reason, date) VALUES (?, ?, ?, datetime("now","localtime"))',
+      [null, 1, 'Showed up — logged the day']
+    );
+  } catch (e) {
+    console.warn('_awardShowedUpIfFirstToday:', e.message);
   }
 };
 
@@ -620,9 +643,21 @@ export const exportAllData = async () => {
       db.getAllAsync('SELECT * FROM xp_log'),
       db.getAllAsync('SELECT * FROM journey_milestones'),
     ]);
+
+    // Archived past-season history (present only after a season reset)
+    const archives = {};
+    for (const t of [
+      'checkins', 'xp_log', 'milestones', 'journey_milestones',
+      'slip_triggers', 'miss_logs', 'mood_logs', 'weekly_reflections', 'streak_recovery',
+    ]) {
+      try { archives[t] = await db.getAllAsync(`SELECT * FROM ${t}_archive`) || []; }
+      catch { archives[t] = []; }
+    }
+
     return {
-      version: 3, exported_at: _localDatetime(),
+      version: 4, exported_at: _localDatetime(),
       habits, checkins, settings, milestones, xpLog, journeyMilestones,
+      archives,
     };
   } catch (error) { throw new Error(`Export failed: ${error.message}`); }
 };

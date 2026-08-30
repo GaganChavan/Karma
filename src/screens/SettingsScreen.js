@@ -20,12 +20,12 @@ import {
   cancelAllNotifications, scheduleAllHabitNotifications,
 } from '../services/notificationService';
 import { exportData, importData, clearAllData, getBackupInfo } from '../services/backupService';
-import { getFullStats }    from '../services/gamificationService';
+import { getFullStats, clearSeasonCache } from '../services/gamificationService';
 import { SHLOKAS }         from '../constants/shlokas';
 import ShlokaDisplay       from '../components/ShlokaDisplay';
 import { sendDailyWhatsApp, sendWeeklyWhatsApp } from '../services/whatsappService';
 import { isWFOMode }       from '../services/wfoService';
-import { getDatabase }     from '../database/database';
+import { getDatabase, runSeasonReset } from '../database/database';
 import { getTriggerPattern } from '../database/moodService';
 
 const SettingsScreen = ({ navigation }) => {
@@ -288,6 +288,30 @@ const SettingsScreen = ({ navigation }) => {
     finally { setImporting(false); }
   };
 
+  const _newSeason = () => {
+    Alert.alert(
+      '☸ Start New Season',
+      'Archives all XP, streaks, scores and history, then opens the app fresh from today. Your habits stay. Nothing is deleted — the old data is kept in the DB and in Export Backup.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Start Fresh', style: 'destructive', onPress: async () => {
+          try {
+            const db = await getDatabase();
+            const ok = await runSeasonReset(db);
+            clearSeasonCache();
+            if (ok) {
+              try { await scheduleAllHabitNotifications(); } catch {}
+              _loadSettings();
+              Alert.alert('New Season', `Day 1, ${alterEgo}. Just show up today.`);
+            } else {
+              Alert.alert('Error', 'Season reset could not complete.');
+            }
+          } catch (err) { Alert.alert('Error', err.message); }
+        }},
+      ]
+    );
+  };
+
   const _clearData = () => {
     Alert.alert('⚠️ Clear All Data', 'Permanently deletes everything.', [
       { text: 'Cancel', style: 'cancel' },
@@ -498,6 +522,11 @@ const SettingsScreen = ({ navigation }) => {
           <TouchableOpacity style={s.row} onPress={_import} disabled={importing}>
             <View><Text style={s.rowLabel}>{importing ? 'Importing...' : 'Import & Restore'}</Text><Text style={s.rowDesc}>Restore from backup</Text></View>
             {importing ? <ActivityIndicator size="small" color={colors.blue} /> : <Text style={[s.rowArrow, { color: colors.blue }]}>↓</Text>}
+          </TouchableOpacity>
+          <View style={s.separator} />
+          <TouchableOpacity style={s.row} onPress={_newSeason}>
+            <View><Text style={[s.rowLabel, { color: colors.gold }]}>Start New Season</Text><Text style={s.rowDesc}>Archive history · fresh start from today</Text></View>
+            <Text style={[s.rowArrow, { color: colors.gold }]}>☸</Text>
           </TouchableOpacity>
           <View style={s.separator} />
           <TouchableOpacity style={s.row} onPress={_clearData}>

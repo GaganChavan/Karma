@@ -9,6 +9,35 @@ import * as SQLite from 'expo-sqlite';
 
 let _db = null;
 
+// ── Local-date helper (IST-safe — no toISOString) ────────────────────
+const _localDateStr = (d = new Date()) => {
+  const y  = d.getFullYear();
+  const m  = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${dd}`;
+};
+
+// ── 7-slot notification schedule (canonical copy — see notificationService.js) ──
+// deepLink values are resolved in App.js. {name} → alter ego, {streak} → Sadhana streak.
+export const NEW_NOTIF_CONFIGS = [
+  { id: 'morning_identity',  name: 'Morning Identity',    enabled: true, time: '06:00', deepLink: 'DailyIntent',     days: [1,2,3,4,5,6,7],
+    message: 'A new day, {name}. One vote for who you are becoming. Set today’s intent.' },
+  { id: 'morning_habits',    name: 'Morning Habits',      enabled: true, time: '08:00', deepLink: 'Home',            days: [1,2,3,4,5,6,7],
+    message: 'Morning window. Your habits are waiting — small acts, repeated.' },
+  { id: 'midday_log',        name: 'Midday Log',          enabled: true, time: '12:00', deepLink: 'QuickLog',        days: [1,2,3,4,5,6,7],
+    message: 'Midday check. Log what is done so far — 20 seconds.' },
+  { id: 'afternoon_habits',  name: 'Afternoon Habits',    enabled: true, time: '16:00', deepLink: 'Home',            days: [1,2,3,4,5,6,7],
+    message: 'Afternoon. Do not let the day drift. Open your board.' },
+  { id: 'danger_zone',       name: 'Evening Danger Zone', enabled: true, time: '18:00', deepLink: 'SOS',             days: [1,2,3,4,5,6,7],
+    message: 'Evening. This is where discipline breaks for most. Stay present, {name}.' },
+  { id: 'evening_log',       name: 'Evening Log',         enabled: true, time: '20:00', deepLink: 'QuickLog',        days: [1,2,3,4,5,6,7],
+    message: 'Log your day now. Honesty tonight builds tomorrow. Sadhana streak: {streak}.' },
+  { id: 'streak_protection', name: 'Sadhana Streak',      enabled: true, time: '21:00', deepLink: 'QuickLog',        days: [1,2,3,4,5,6,7],
+    message: 'Sadhana streak: {streak} days. Do not break the chain. One tap.' },
+  { id: 'sunday_reflection', name: 'Sunday Reflection',   enabled: true, time: '19:30', deepLink: 'WeeklyReflection',days: [1],
+    message: 'Sunday. Close the week — what did it teach you?' },
+];
+
 export const getDatabase = async () => {
   if (_db) return _db;
   try {
@@ -17,6 +46,8 @@ export const getDatabase = async () => {
     await _runMigrations(_db);
     await _seedDefaultSettings(_db);
     await _backfillXPv2(_db);
+    await _seasonResetGuarded(_db);
+    await _migrateNotifConfigsV2(_db);
     console.log('✅ Karma DB ready — Phase F-1');
     return _db;
   } catch (error) {
@@ -480,49 +511,11 @@ const _seedDefaultSettings = async (db) => {
     ['xp_backfill_done',     'true'],  // skip old backfill — v2 handles it
     ['xp_v2_done',           'false'],  // will recalculate on first launch
     ['sip_migration_done',   'true'],
-    // Phase F-4: notification configs (JSON array of notification objects)
-    ['notification_configs', JSON.stringify([
-      {
-        id: 'morning_intention',
-        name: 'Morning Intention',
-        enabled: true,
-        time: '06:30',
-        message: 'The battlefield is ready, Gagan. Your dharma awaits.',
-        days: [2,3,4,5,6,7,1],  // All days (Mon=2...Sun=1 in Expo weekday format)
-      },
-      {
-        id: 'evening_log',
-        name: 'Evening Log Reminder',
-        enabled: true,
-        time: '21:00',
-        message: 'Log your habits before midnight. The chariot waits.',
-        days: [2,3,4,5,6],  // Mon-Fri default
-      },
-      {
-        id: 'streak_protection',
-        name: 'Streak Protection',
-        enabled: true,
-        time: '21:30',
-        message: 'Your streak is at risk tonight. One tap. That is all.',
-        days: [2,3,4,5,6,7,1],  // All days
-      },
-      {
-        id: 'sunday_reflection',
-        name: 'Sunday Reflection',
-        enabled: true,
-        time: '20:00',
-        message: 'Sunday. Time to reflect, Gagan. How was your week?',
-        days: [1],  // Sunday only (1 = Sunday in Expo format)
-      },
-      {
-        id: 'pattern_warning',
-        name: 'Evening Pattern Warning',
-        enabled: true,
-        time: '19:00',
-        message: 'Evening. This is when most people give in. You have data on your side. Check your patterns.',
-        days: [2,3,4,5,6,7,1],  // All days
-      },
-    ])],
+    // Season system — reset point for all visible metrics
+    ['season_start',         '2026-06-01'],
+    ['season_number',        '1'],
+    // Phase F-4 / 7-slot: notification configs (JSON array — canonical in NEW_NOTIF_CONFIGS)
+    ['notification_configs', JSON.stringify(NEW_NOTIF_CONFIGS)],
     ['morning_brief',            ''],
     ['goal_name',                'Jitendriya'],
     ['transformation_sentence',  'Gagan is the open sky. Jitendriya is the sky that he chose.'],
@@ -533,6 +526,101 @@ const _seedDefaultSettings = async (db) => {
       'INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)',
       [key, value]
     );
+  }
+};
+
+// ── SEASON RESET ─────────────────────────────────────────────────────
+// Moves every performance row into *_archive tables (tagged with the
+// season it belonged to), then clears the live tables so the app opens
+// like a fresh install. Habits, todos and settings are preserved.
+// Nothing is destroyed — archives stay in the DB and in Export Backup.
+// Runs once via _seasonResetGuarded; also callable from Settings.
+const SEASON_ARCHIVE_TABLES = [
+  'checkins', 'xp_log', 'milestones', 'journey_milestones',
+  'slip_triggers', 'miss_logs', 'mood_logs', 'weekly_reflections',
+  'streak_recovery',
+];
+
+export const runSeasonReset = async (db) => {
+  await db.execAsync('BEGIN TRANSACTION;');
+  try {
+    const prevSeason = parseInt(
+      (await db.getFirstAsync("SELECT value FROM settings WHERE key='season_number'"))?.value || '1',
+      10
+    );
+
+    for (const t of SEASON_ARCHIVE_TABLES) {
+      // Archive table mirrors the live schema (+ archived_season marker)
+      await db.execAsync(`CREATE TABLE IF NOT EXISTS ${t}_archive AS SELECT * FROM ${t} WHERE 0;`);
+      const acols = (await db.getAllAsync(`PRAGMA table_info(${t}_archive)`)).map(c => c.name);
+      if (!acols.includes('archived_season')) {
+        await db.execAsync(`ALTER TABLE ${t}_archive ADD COLUMN archived_season INTEGER DEFAULT 1;`);
+      }
+      await db.execAsync(`INSERT INTO ${t}_archive SELECT *, ${prevSeason} FROM ${t};`);
+      await db.execAsync(`DELETE FROM ${t};`);
+    }
+
+    const now = _localDateStr();
+    const resets = [
+      ['total_xp',            '0'],
+      ['last_perfect_day',    ''],
+      ['last_freeze_award',   ''],
+      ['streak_freeze_count', '0'],
+      ['recovery_mode_shown', ''],
+      ['last_intent_date',    ''],
+      ['morning_brief',       ''],
+      ['sadhana_best',        '0'],
+      ['last_showed_up_date', ''],
+      ['win_t0_date',         ''],
+      ['win_t1_date',         ''],
+      ['season_start',        now],
+      ['season_number',       String(prevSeason + 1)],
+    ];
+    for (const [k, v] of resets) {
+      await db.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [k, v]);
+    }
+
+    await db.execAsync('COMMIT;');
+    console.log(`✅ Season reset: season ${prevSeason} archived · season ${prevSeason + 1} begins ${now}`);
+    return true;
+  } catch (e) {
+    try { await db.execAsync('ROLLBACK;'); } catch {}
+    console.warn('runSeasonReset failed:', e.message);
+    return false;
+  }
+};
+
+const _seasonResetGuarded = async (db) => {
+  try {
+    const guard = await db.getFirstAsync("SELECT value FROM settings WHERE key='season_reset_v1_done'");
+    if (guard?.value === 'true') return;
+
+    // Fresh install (no history) — just anchor the season to today
+    const hasData = await db.getFirstAsync('SELECT 1 FROM checkins LIMIT 1');
+    if (!hasData) {
+      await db.runAsync("INSERT OR REPLACE INTO settings (key, value) VALUES ('season_start', ?)", [_localDateStr()]);
+    } else {
+      await runSeasonReset(db);
+    }
+    await db.runAsync("INSERT OR REPLACE INTO settings (key, value) VALUES ('season_reset_v1_done', 'true')");
+  } catch (e) {
+    console.warn('season reset guard:', e.message);
+  }
+};
+
+// ── Notification configs → 7-slot schedule (one-time overwrite) ───────
+const _migrateNotifConfigsV2 = async (db) => {
+  try {
+    const guard = await db.getFirstAsync("SELECT value FROM settings WHERE key='notif_configs_v2_done'");
+    if (guard?.value === 'true') return;
+    await db.runAsync(
+      "INSERT OR REPLACE INTO settings (key, value) VALUES ('notification_configs', ?)",
+      [JSON.stringify(NEW_NOTIF_CONFIGS)]
+    );
+    await db.runAsync("INSERT OR REPLACE INTO settings (key, value) VALUES ('notif_configs_v2_done', 'true')");
+    console.log('✅ Notification configs upgraded to 7-slot schedule');
+  } catch (e) {
+    console.warn('notif configs v2:', e.message);
   }
 };
 

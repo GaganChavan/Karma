@@ -115,8 +115,19 @@ const AppInner = ({ autoSkipResult, needsSIPMigration, onSIPComplete }) => {
       response => {
         try {
           const data = response.notification.request.content.data;
-          if (data?.habitId && navRef.current) {
+          if (!navRef.current) return;
+          if (data?.habitId) {
             navRef.current.navigate('HabitDetail', { habitId: data.habitId });
+          } else if (data?.deepLink) {
+            const ROUTES = {
+              QuickLog:         'QuickLog',
+              SOS:              'SOS',
+              Motivation:       'Motivation',
+              WeeklyReflection: 'WeeklyReflection',
+              Home:             'Main',
+              DailyIntent:      'Main',
+            };
+            navRef.current.navigate(ROUTES[data.deepLink] || 'Main');
           }
         } catch (err) {
           console.warn('Notification tap:', err.message);

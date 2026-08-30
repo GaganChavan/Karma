@@ -29,6 +29,7 @@ import MotivationScreen           from '../screens/MotivationScreen';
 import ClarityJournalScreen       from '../screens/ClarityJournalScreen';
 import DailyIntentScreen          from '../screens/DailyIntentScreen';
 import ToDoScreen                 from '../screens/ToDoScreen';
+import QuickLogScreen             from '../screens/QuickLogScreen';
 
 const Tab   = createBottomTabNavigator();
 const Stack = createStackNavigator();
@@ -132,6 +133,7 @@ const AppNavigator = () => (
     <Stack.Screen name="Schedule" component={ScheduleScreen} />
 
     {/* Phase G — Intervention & Motivation */}
+    <Stack.Screen name="QuickLog"       component={QuickLogScreen}       options={{ presentation: 'modal', gestureEnabled: true }} />
     <Stack.Screen name="SOS"            component={SOSScreen}            options={{ presentation: 'modal', gestureEnabled: false }} />
     <Stack.Screen name="Motivation"     component={MotivationScreen}     options={{ presentation: 'modal', gestureEnabled: true }} />
     <Stack.Screen name="ClarityJournal" component={ClarityJournalScreen} options={{ presentation: 'modal', gestureEnabled: true }} />

@@ -12,6 +12,7 @@ import * as Notifications from 'expo-notifications';
 import * as IntentLauncher from 'expo-intent-launcher';
 import { Platform, Alert }  from 'react-native';
 import { getAllHabits, getSetting } from '../database/habitService';
+import { getSadhanaStreak }         from './gamificationService';
 
 // ── Notification Handler Config ───────────────────────────────────────
 export const configureNotifications = () => {
@@ -47,47 +48,25 @@ export const requestNotificationPermission = async () => {
 // These are the defaults. User edits them in NotificationSettingsScreen.
 // Stored as JSON in settings key 'notification_configs'.
 // Days: Expo weekday format — 1=Sun, 2=Mon, 3=Tue, 4=Wed, 5=Thu, 6=Fri, 7=Sat
+// 7 daily slots + Sunday reflection. Each has a distinct job and a deepLink
+// (resolved in App.js). Messages support {name} → alter ego, {streak} → Sadhana streak.
 export const DEFAULT_NOTIFICATION_CONFIGS = [
-  {
-    id:      'morning_intention',
-    name:    'Morning Intention',
-    enabled: true,
-    time:    '06:30',
-    message: 'A new day. A new vote for who you are becoming. Show up.',
-    days:    [2, 3, 4, 5, 6, 7, 1],  // All 7 days
-  },
-  {
-    id:      'evening_log',
-    name:    'Evening Log Reminder',
-    enabled: true,
-    time:    '21:00',
-    message: 'Before you sleep — log today. Honesty tonight builds discipline tomorrow.',
-    days:    [2, 3, 4, 5, 6],  // Mon–Fri default
-  },
-  {
-    id:      'streak_protection',
-    name:    'Streak Protection',
-    enabled: true,
-    time:    '21:30',
-    message: "Don't let today break the chain. 60 seconds to log. Do it now.",
-    days:    [2, 3, 4, 5, 6, 7, 1],  // All 7 days
-  },
-  {
-    id:      'sunday_reflection',
-    name:    'Sunday Reflection',
-    enabled: true,
-    time:    '20:00',
-    message: 'The week is done. Before you close it — what did it teach you?',
-    days:    [1],  // Sunday only
-  },
-  {
-    id:      'pattern_warning',
-    name:    'Evening Pattern Warning',
-    enabled: true,
-    time:    '19:00',
-    message: 'Evening. This is when discipline breaks for most people. Your patterns know this. Stay sharp.',
-    days:    [2, 3, 4, 5, 6, 7, 1],  // All 7 days
-  },
+  { id: 'morning_identity',  name: 'Morning Identity',    enabled: true, time: '06:00', deepLink: 'DailyIntent',      days: [1,2,3,4,5,6,7],
+    message: 'A new day, {name}. One vote for who you are becoming. Set today’s intent.' },
+  { id: 'morning_habits',    name: 'Morning Habits',      enabled: true, time: '08:00', deepLink: 'Home',             days: [1,2,3,4,5,6,7],
+    message: 'Morning window. Your habits are waiting — small acts, repeated.' },
+  { id: 'midday_log',        name: 'Midday Log',          enabled: true, time: '12:00', deepLink: 'QuickLog',         days: [1,2,3,4,5,6,7],
+    message: 'Midday check. Log what is done so far — 20 seconds.' },
+  { id: 'afternoon_habits',  name: 'Afternoon Habits',    enabled: true, time: '16:00', deepLink: 'Home',             days: [1,2,3,4,5,6,7],
+    message: 'Afternoon. Do not let the day drift. Open your board.' },
+  { id: 'danger_zone',       name: 'Evening Danger Zone', enabled: true, time: '18:00', deepLink: 'SOS',              days: [1,2,3,4,5,6,7],
+    message: 'Evening. This is where discipline breaks for most. Stay present, {name}.' },
+  { id: 'evening_log',       name: 'Evening Log',         enabled: true, time: '20:00', deepLink: 'QuickLog',         days: [1,2,3,4,5,6,7],
+    message: 'Log your day now. Honesty tonight builds tomorrow. Sadhana streak: {streak}.' },
+  { id: 'streak_protection', name: 'Sadhana Streak',      enabled: true, time: '21:00', deepLink: 'QuickLog',         days: [1,2,3,4,5,6,7],
+    message: 'Sadhana streak: {streak} days. Do not break the chain. One tap.' },
+  { id: 'sunday_reflection', name: 'Sunday Reflection',   enabled: true, time: '19:30', deepLink: 'WeeklyReflection', days: [1],
+    message: 'Sunday. Close the week — what did it teach you?' },
 ];
 
 // ── Load notification configs from settings ───────────────────────────
@@ -120,6 +99,8 @@ export const scheduleConfigurableNotifications = async () => {
 
     const configs   = await getNotificationConfigs();
     const alterEgo  = (await getSetting('alter_ego')) || 'Gagan';
+    let   sadhana   = 0;
+    try { sadhana = (await getSadhanaStreak())?.current || 0; } catch {}
 
     // Cancel all existing configurable notifications first
     await cancelConfigurableNotifications();
@@ -135,8 +116,11 @@ export const scheduleConfigurableNotifications = async () => {
       const minute = parseInt(minuteStr, 10);
       if (isNaN(hour) || isNaN(minute)) continue;
 
-      // Personalise message with alter ego name
-      const message = (config.message || '').replace('Gagan', alterEgo);
+      // Fill placeholders: {name} → alter ego, {streak} → Sadhana streak
+      const message = (config.message || '')
+        .replace(/\{name\}/g,   alterEgo)
+        .replace(/\{streak\}/g, String(sadhana))
+        .replace('Gagan', alterEgo);
 
       // Schedule one notification per selected day
       for (const weekday of config.days) {
@@ -152,7 +136,7 @@ export const scheduleConfigurableNotifications = async () => {
           content: {
             title:  '☸ Karma',
             body:   message,
-            data:   { type: 'configurable', configId: config.id },
+            data:   { type: 'configurable', configId: config.id, deepLink: config.deepLink || null },
             sound:  true,
           },
           trigger: {
