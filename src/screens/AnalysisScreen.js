@@ -1,4 +1,6 @@
-// ─── KARMA APP — SYSTEM DASHBOARD (default tab) ──────────────────────
+// ─── KARMA APP — FULL ANALYSIS (was the System dashboard) ───────────
+// Opened from the dashboard ("Full Analysis") and Stats. Kept intact for
+// comparison while the simplified dashboard is evaluated.
 // Solo Leveling–style status window on top of the Karma intelligence
 // engines in services/intelligenceService.js.
 //
@@ -37,7 +39,7 @@ const pctColor = (p) => (p === null || p === undefined ? '#8E8E93' : p >= 80 ? '
 const fmtPct = (p) => (p === null || p === undefined ? '—' : `${p}%`);
 
 // ══════════════════════════════════════════════════════════════════════
-const SystemDashboardScreen = ({ navigation }) => {
+const AnalysisScreen = ({ navigation }) => {
   const { colors } = useTheme();
   const [data, setData]         = useState(null);
   const [loading, setLoading]   = useState(true);
@@ -151,8 +153,10 @@ const SystemDashboardScreen = ({ navigation }) => {
       >
         {/* ── Header ── */}
         <View style={{ paddingHorizontal: Spacing.xl, paddingTop: Spacing.lg, paddingBottom: Spacing.lg }}>
-          <Text style={{ ...Typography.caption2, color: SYS, letterSpacing: 3, fontWeight: '800' }}>[ SYSTEM ]</Text>
-          <Text style={{ ...Typography.title2, color: colors.textPrimary, marginTop: 4 }}>Status Window</Text>
+          <TouchableOpacity onPress={() => navigation.goBack()} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <Text style={{ ...Typography.callout, color: colors.gold }}>‹ Back</Text>
+          </TouchableOpacity>
+          <Text style={{ ...Typography.title2, color: colors.textPrimary, marginTop: 8 }}>Full Analysis</Text>
           <Text style={{ ...Typography.caption1, color: colors.textDim, marginTop: 2 }}>
             {DateUtils.getDayOfWeek().toUpperCase()} · Season day {progress.seasonDay}
           </Text>
@@ -477,4 +481,4 @@ const styles = StyleSheet.create({
   btn:       { marginTop: 16, borderWidth: 1, borderRadius: Radius.full, paddingHorizontal: 20, paddingVertical: 8 },
 });
 
-export default SystemDashboardScreen;
+export default AnalysisScreen;

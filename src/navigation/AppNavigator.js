@@ -8,7 +8,8 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createStackNavigator }     from '@react-navigation/stack';
 import { useTheme, Typography }      from '../constants/colors';
 
-import SystemDashboardScreen     from '../screens/SystemDashboardScreen';
+import DashboardScreen           from '../screens/DashboardScreen';
+import AnalysisScreen            from '../screens/AnalysisScreen';
 import HomeScreen                from '../screens/HomeScreen';
 import AddHabitScreen            from '../screens/AddHabitScreen';
 import HabitDetailScreen         from '../screens/HabitDetailScreen';
@@ -38,7 +39,7 @@ const Stack = createStackNavigator();
 const KarmaTabBar = ({ state, navigation }) => {
   const { colors } = useTheme();
   const tabs = [
-    { name: 'System',   label: 'System' },
+    { name: 'Dashboard', label: 'Journey' },
     { name: 'Home',     label: 'Home' },
     { name: 'Habits',   label: 'Habits' },
     { name: 'AddTab',   label: 'Add', isCenter: true },
@@ -95,8 +96,8 @@ const KarmaTabBar = ({ state, navigation }) => {
 };
 
 const TabNavigator = () => (
-  <Tab.Navigator initialRouteName="System" tabBar={props => <KarmaTabBar {...props} />} screenOptions={{ headerShown: false }}>
-    <Tab.Screen name="System"   component={SystemDashboardScreen} />
+  <Tab.Navigator initialRouteName="Dashboard" tabBar={props => <KarmaTabBar {...props} />} screenOptions={{ headerShown: false }}>
+    <Tab.Screen name="Dashboard" component={DashboardScreen} />
     <Tab.Screen name="Home"     component={HomeScreen} />
     <Tab.Screen name="Habits"   component={HabitsScreen} />
     <Tab.Screen name="AddTab"   component={HomeScreen} />
@@ -112,6 +113,7 @@ const AppNavigator = () => (
     <Stack.Screen name="Main"        component={TabNavigator} />
     <Stack.Screen name="HabitDetail" component={HabitDetailScreen} />
     <Stack.Screen name="History"     component={HistoryScreen} />
+    <Stack.Screen name="Analysis"    component={AnalysisScreen} />
 
     {/* Modals */}
     <Stack.Screen name="AddHabit"    component={AddHabitScreen}    options={{ presentation: 'modal', gestureEnabled: true }} />

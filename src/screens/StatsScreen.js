@@ -382,9 +382,14 @@ const StatsScreen = ({ navigation }) => {
       {/* Header */}
       <View style={[styles.header, { borderBottomColor: colors.separator }]}>
         <Text style={{ ...Typography.title2, color: colors.textPrimary }}>☸ Karma Stats</Text>
-        <TouchableOpacity onPress={() => navigation.navigate('History')}>
-          <Text style={{ ...Typography.body, color: colors.gold }}>History →</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', gap: 16 }}>
+          <TouchableOpacity onPress={() => navigation.navigate('Analysis')}>
+            <Text style={{ ...Typography.body, color: colors.gold }}>Analysis</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => navigation.navigate('History')}>
+            <Text style={{ ...Typography.body, color: colors.gold }}>History →</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Tabs */}

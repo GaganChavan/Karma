@@ -21,7 +21,7 @@
 
 import { getDatabase }                  from '../database/database';
 import { getSetting, getStreak }        from '../database/habitService';
-import { getSeasonStart, getKarmaTitle } from './gamificationService';
+import { getSeasonStart, getKarmaTitle, getKarmaScore } from './gamificationService';
 import { generateInsights }             from './insightsService';
 import { TRIGGER_OPTIONS, MISS_REASONS } from '../database/moodService';
 import { APP_BIRTH, GOAL_NAME, DEFAULT_NAME } from '../constants/appConfig';
@@ -165,13 +165,12 @@ export const getSystemDashboard = async () => {
   const distinctDays = (list) => new Set(list.map(c => c.date)).size;
 
   // ════ 1. KARMA INTELLIGENCE ═════════════════════════════════════════
-  const k30 = _rate(win(cells, d30, today));
   const kPrevCells = win(cells, _addDays(today, -59), _addDays(today, -30));
-  const m7 = _rate(win(cells, _addDays(today, -6), today));
   const mPrevCells = win(cells, _addDays(today, -13), _addDays(today, -7));
-  const karma30 = k30.n ? Math.round((k30.k / k30.n) * 1000) : 0;
+  // Canonical scores (same function Home/Stats use) — no competing version
+  const karma30 = await getKarmaScore(30);
   const karmaPrev = distinctDays(kPrevCells) >= 7 ? Math.round((_rate(kPrevCells).k / kPrevCells.length) * 1000) : null;
-  const momentum = m7.n ? Math.round((m7.k / m7.n) * 1000) : 0;
+  const momentum = await getKarmaScore(7);
   const momentumPrev = distinctDays(mPrevCells) >= 4 ? Math.round((_rate(mPrevCells).k / mPrevCells.length) * 1000) : null;
   const rank = _rankFor(karma30);
   const karmaTitle = getKarmaTitle(karma30, goalName || GOAL_NAME);
