@@ -448,6 +448,14 @@ const SettingsScreen = ({ navigation }) => {
             </View>
             <Text style={s.rowArrow}>›</Text>
           </TouchableOpacity>
+          <View style={s.separator} />
+          <TouchableOpacity style={s.row} onPress={() => navigation.navigate('Motivation')}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.md }}>
+              <Text style={{ fontSize: 22 }}>📖</Text>
+              <View><Text style={s.rowLabel}>Read Letters</Text><Text style={s.rowDesc}>Letters, motivation & clarity journal</Text></View>
+            </View>
+            <Text style={s.rowArrow}>›</Text>
+          </TouchableOpacity>
         </View>
 
         {/* APPEARANCE */}

@@ -21,12 +21,12 @@ import { DateUtils }     from '../utils/dateUtils';
 import { APP_BIRTH as appConfigBirth } from '../constants/appConfig';
 import {
   getHabitById, getStreak, getCheckinsForHabit,
-  getPunishmentLevel, getWeeklyCompletionRate,
+  getPunishmentLevel, getWeeklyCompletionRate, checkInWithValue,
 } from '../database/habitService';
 import {
   checkMilestone, getHabitMilestones, useStreakFreeze,
   getStreakFreezeCount, MILESTONE_INFO, MILESTONE_DAYS,
-  calculateCheckinXP, awardXP, getHabitXPTotal,
+  getHabitXPTotal,
 } from '../services/gamificationService';
 import { getShloka, getMilestoneContext, getPunishContext } from '../constants/shlokas';
 import {
@@ -34,7 +34,6 @@ import {
   logMissReason, getMissPattern, MISS_REASONS, SKIP_REASONS,
 } from '../database/moodService';
 import ShlokaDisplay from '../components/ShlokaDisplay';
-import { getDatabase }   from '../database/database';
 import { getActiveRecovery, offerStreakRecovery, progressRecovery } from '../services/wfoService';
 
 const { width } = Dimensions.get('window');
@@ -332,27 +331,8 @@ const HabitDetailScreen = ({ navigation, route }) => {
     if (value !== null) setTodayValue(value);
     setSaving(true);
     try {
-      const db = await getDatabase();
-      await db.runAsync(
-        `INSERT INTO checkins (habit_id, date, status, slip_count, value)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(habit_id, date) DO UPDATE SET
-           status     = excluded.status,
-           slip_count = excluded.slip_count,
-           value      = excluded.value,
-           created_at = datetime('now','localtime')`,
-        [habitId, DateUtils.today(), status, newSlips, value]
-      );
-      const xpDelta = calculateCheckinXP(prev, status);
-      if (xpDelta !== 0) {
-        const today = DateUtils.today();
-        const xpGuard = await db.getFirstAsync(
-          'SELECT id FROM xp_log WHERE habit_id = ? AND date(date) = ? AND xp > 0 LIMIT 1',[habitId, today]
-        );
-        if (xpDelta < 0 || !xpGuard) {
-          await awardXP(xpDelta, `${habit?.name || 'habit'} — ${status}`, habitId);
-        }
-      }
+      // Check-in row + exact XP delta in one transaction (habitService)
+      await checkInWithValue(habitId, status, newSlips, value);
       const ns = await getStreak(habitId);
       setStreak(ns);
 

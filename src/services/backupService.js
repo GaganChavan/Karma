@@ -109,6 +109,7 @@ const _restoreData = async (data) => {
     DELETE FROM habits;
     DELETE FROM milestones;
     DELETE FROM xp_log;
+    DELETE FROM xp_events;
     DELETE FROM journey_milestones;
   `);
 
@@ -203,8 +204,8 @@ const _restoreData = async (data) => {
   if (data.xpLog?.length > 0) {
     for (const x of data.xpLog) {
       await db.runAsync(
-        'INSERT OR IGNORE INTO xp_log (id, habit_id, xp, reason, date) VALUES (?,?,?,?,?)',
-        [x.id, x.habit_id || null, x.xp, x.reason || '', x.date]
+        'INSERT OR IGNORE INTO xp_log (id, habit_id, xp, reason, date, event_key) VALUES (?,?,?,?,?,?)',
+        [x.id, x.habit_id || null, x.xp, x.reason || '', x.date, x.event_key || null]
       );
     }
   }
@@ -239,6 +240,7 @@ export const clearAllData = async () => {
     DELETE FROM habits;
     DELETE FROM milestones;
     DELETE FROM xp_log;
+    DELETE FROM xp_events;
     DELETE FROM journey_milestones;
     DELETE FROM mood_logs;
     DELETE FROM slip_triggers;

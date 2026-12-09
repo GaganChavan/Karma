@@ -19,14 +19,9 @@ import AppNavigator                 from './src/navigation/AppNavigator';
 import { ThemeProvider, useTheme, updateStaticColors } from './src/constants/ThemeContext';
 import { configureNotifications, scheduleAllHabitNotifications } from './src/services/notificationService';
 import { getDatabase }              from './src/database/database';
-import {
-  getSetting,
-  getHabitsForAutoSkip,
-  getCheckinForDate,
-  insertAutoSkipCheckin,
-} from './src/database/habitService';
-import { deductAutoSkipXP }         from './src/services/gamificationService';
-import { APP_BIRTH }                from './src/constants/appConfig';
+import { getSetting, reconcileXP } from './src/database/habitService';
+import { XP_VALUES }                from './src/constants/xpConfig';
+import { runAutoSkip }              from './src/services/autoSkipService';
 
 configureNotifications();
 
@@ -39,65 +34,6 @@ const PHASE = {
 
 // ── Auto-skip helpers ─────────────────────────────────────────────────
 
-const _getYesterdayStr = () => {
-  const d = new Date();
-  d.setDate(d.getDate() - 1);
-  const yyyy = d.getFullYear();
-  const mm   = String(d.getMonth() + 1).padStart(2, '0');
-  const dd   = String(d.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
-};
-
-// days stored as comma-separated '1,2,3,4,5,6,7' (1=Mon...7=Sun, app format)
-// getDay() returns 0=Sun...6=Sat → convert: 0→7, else keep
-const _wasScheduledOn = (habit, dateStr) => {
-  if (habit.frequency === 'daily') return true;
-  if (habit.frequency === 'specific_days') {
-    try {
-      const days = habit.days;
-      if (!days) return false;
-      const scheduledDays = days.split(',').map(s => parseInt(s.trim(), 10));
-      const jsDay  = new Date(dateStr + 'T00:00:00').getDay();
-      const appDay = jsDay === 0 ? 7 : jsDay;
-      return scheduledDays.includes(appDay);
-    } catch { return false; }
-  }
-  return false;
-};
-
-const runAutoSkip = async () => {
-  try {
-    const yesterday = _getYesterdayStr();
-
-    // Never penalize for days before the app existed
-    if (yesterday < APP_BIRTH) return { skippedCount: 0, skippedNames: [] };
-
-    const habits    = await getHabitsForAutoSkip();
-    let skippedCount = 0;
-    const skippedNames = [];
-
-    for (const habit of habits) {
-      if (!_wasScheduledOn(habit, yesterday)) continue;
-      if (habit.is_wfo_skip === 1) continue;
-
-      // Never penalize for days before this habit was created
-      const habitBorn = (habit.created_at || APP_BIRTH).substring(0, 10);
-      if (yesterday < habitBorn) continue;
-
-      const existing = await getCheckinForDate(habit.id, yesterday);
-      if (existing) continue;
-      await insertAutoSkipCheckin(habit.id, yesterday);
-      await deductAutoSkipXP(habit.id, yesterday);  // -2 XP (Phase F-1)
-      skippedCount++;
-      skippedNames.push(habit.name);
-    }
-
-    return { skippedCount, skippedNames };
-  } catch (e) {
-    console.warn('runAutoSkip:', e.message);
-    return { skippedCount: 0, skippedNames: [] };
-  }
-};
 
 // ── Inner component ───────────────────────────────────────────────────
 
@@ -121,13 +57,15 @@ const AppInner = ({ autoSkipResult, needsSIPMigration, onSIPComplete }) => {
           } else if (data?.deepLink) {
             const ROUTES = {
               QuickLog:         'QuickLog',
-              SOS:              'SOS',
+              // SOS:              'SOS',   // DISABLED 2026-12-08: SOS off
               Motivation:       'Motivation',
               WeeklyReflection: 'WeeklyReflection',
               Home:             'Main',
               DailyIntent:      'Main',
             };
-            navRef.current.navigate(ROUTES[data.deepLink] || 'Main');
+            const target = ROUTES[data.deepLink] || 'Main';
+            if (data.deepLink === 'Home') navRef.current.navigate('Main', { screen: 'Home' });
+            else navRef.current.navigate(target);
           }
         } catch (err) {
           console.warn('Notification tap:', err.message);
@@ -151,14 +89,15 @@ const AppInner = ({ autoSkipResult, needsSIPMigration, onSIPComplete }) => {
     // Auto-skip accountability toast — once per session
     if (!toastShownRef.current && autoSkipResult?.skippedCount > 0) {
       toastShownRef.current = true;
-      const { skippedCount, skippedNames } = autoSkipResult;
-      const xpLost   = skippedCount * 2;  // -2 XP per auto-skip (Phase F-1)
+      const { skippedCount, skippedNames, days = 1 } = autoSkipResult;
+      const xpLost   = skippedCount * Math.abs(XP_VALUES.auto_skipped);
+      const when     = days > 1 ? `the last ${days} days` : 'yesterday';
       const habitList = skippedNames.slice(0, 3).join(', ') +
         (skippedNames.length > 3 ? ` +${skippedNames.length - 3} more` : '');
       setTimeout(() => {
         Alert.alert(
-          '⚠️ Yesterday — Not Logged',
-          `${skippedCount} habit${skippedCount > 1 ? 's' : ''} had no log yesterday:\n\n${habitList}\n\n-${xpLost} XP deducted.\n\nLog your habits daily. Krishna watches.`,
+          days > 1 ? `⚠️ ${days} Days — Not Logged` : '⚠️ Yesterday — Not Logged',
+          `${skippedCount} habit check-in${skippedCount > 1 ? 's' : ''} had no log ${when}:\n\n${habitList}\n\n-${xpLost} XP deducted.\n\nLog your habits daily. Krishna watches.`,
           [{ text: 'Acknowledged' }]
         );
       }, 800);
@@ -238,6 +177,9 @@ export default function App() {
       // 2. Auto-skip scan for yesterday
       const result = await runAutoSkip();
       setAutoSkipResult(result);
+
+      // 2b. XP integrity: total_xp must equal SUM(xp_log) — ledger wins
+      try { await reconcileXP(); } catch (e) { console.warn('reconcileXP:', e.message); }
 
       // 3. Check if SIP migration needed (existing habits with no category)
       const sipDone = await getSetting('sip_migration_done');

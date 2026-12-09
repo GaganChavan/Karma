@@ -17,6 +17,7 @@ import { useFocusEffect }  from '@react-navigation/native';
 import { SafeAreaView }    from 'react-native-safe-area-context';
 import { useTheme, Spacing, Radius, Typography } from '../constants/colors';
 import { DateUtils }       from '../utils/dateUtils';
+import { isScheduledOn, scheduleLabel } from '../utils/schedule';
 import { getGreetingShloka } from '../constants/shlokas';
 import { VEDANTIC_PARA }     from '../constants/appConfig';
 import ShlokaDisplay       from '../components/ShlokaDisplay';
@@ -34,7 +35,7 @@ import { isWFOMode, applyWFOSkipsForToday, getActiveRecovery, offerStreakRecover
 import { generateInsights } from '../services/insightsService';
 import { scheduleDangerZoneAlert, scheduleConfigurableNotifications } from '../services/notificationService';
 import { setSetting } from '../database/habitService';
-import DailyIntentScreen from './DailyIntentScreen';
+// import DailyIntentScreen from './DailyIntentScreen';   // DISABLED 2026-12-08: Begin the Day
 import DailyWinModal from '../components/DailyWinModal';
 
 // ── SIP Category Definitions ──────────────────────────────────────────
@@ -109,9 +110,9 @@ const HomeScreen = ({ navigation }) => {
   const [showWA,         setShowWA]         = useState(false);
   const [showMoodPrompt, setShowMoodPrompt] = useState(false);
   const [showReflection, setShowReflection] = useState(false);
-  const [showDailyIntent,setShowDailyIntent]= useState(false);
-  const [coldShower,     setColdShower]     = useState(false);
-  const [hardThing,      setHardThing]      = useState(false);
+  // const [showDailyIntent,setShowDailyIntent]= useState(false);   // DISABLED 2026-12-08: Begin the Day
+  // const [coldShower,     setColdShower]     = useState(false);   // DISABLED 2026-12-08: cold shower
+  // const [hardThing,      setHardThing]      = useState(false);   // DISABLED 2026-12-08: hard thing
   const [wfoMode,        setWfoMode]        = useState(false);
   const [wfoCity,        setWfoCity]        = useState('Bangalore');
 
@@ -185,29 +186,31 @@ const HomeScreen = ({ navigation }) => {
       const needsReflection = await shouldShowWeeklyReflection();
       setShowReflection(needsReflection);
 
-      // Load physical discipline state for today
-      const discDate = await getSetting('discipline_date');
-      const today2   = DateUtils.today();
-      if (discDate === today2) {
-        const cs = await getSetting('cold_shower_done');
-        const ht = await getSetting('hard_thing_done');
-        setColdShower(cs === 'true');
-        setHardThing(ht === 'true');
-      } else {
-        setColdShower(false);
-        setHardThing(false);
-      }
+      // DISABLED 2026-12-08 — cold shower / hard thing state
+      // // Load physical discipline state for today
+      // const discDate = await getSetting('discipline_date');
+      // const today2   = DateUtils.today();
+      // if (discDate === today2) {
+        // const cs = await getSetting('cold_shower_done');
+        // const ht = await getSetting('hard_thing_done');
+        // setColdShower(cs === 'true');
+        // setHardThing(ht === 'true');
+      // } else {
+        // setColdShower(false);
+        // setHardThing(false);
+      // }
 
-      // Show daily intent screen once per day (morning only, first load)
-      if (!isRefresh) {
-        const today = DateUtils.today();
-        const lastIntent = await getSetting('last_intent_date');
-        const currentHour = new Date().getHours();
-        if (lastIntent !== today && currentHour >= 4 && currentHour < 14) {
-          setShowDailyIntent(true);
-          await setSetting('last_intent_date', today);
-        }
-      }
+      // DISABLED 2026-12-08 — 'Begin the Day' trigger
+      // // Show daily intent screen once per day (morning only, first load)
+      // if (!isRefresh) {
+        // const today = DateUtils.today();
+        // const lastIntent = await getSetting('last_intent_date');
+        // const currentHour = new Date().getHours();
+        // if (lastIntent !== today && currentHour >= 4 && currentHour < 14) {
+          // setShowDailyIntent(true);
+          // await setSetting('last_intent_date', today);
+        // }
+      // }
 
       Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: true }).start();
 
@@ -232,7 +235,7 @@ const HomeScreen = ({ navigation }) => {
       if (habit?.type === 'break') {
         const s = await getStreak(habitId);
         if (s.current === 2 || s.current === 3) {
-          scheduleDangerZoneAlert(s.current, habit.name).catch(() => {});
+          // scheduleDangerZoneAlert(s.current, habit.name).catch(() => {});   // DISABLED 2026-12-08: danger zone off
         }
       }
     } catch {}
@@ -468,8 +471,12 @@ const HomeScreen = ({ navigation }) => {
   );
 
   // ── Computed ──────────────────────────────────────────────────────
-  const displayHabits = reorderMode ? reorderHabitList : habits;
-  const doneToday     = habits.filter(h => {
+  // Only habits due today (utils/schedule.js). Reorder mode still shows every habit.
+  const _todayStr      = DateUtils.today();
+  const todayHabits    = habits.filter(h => isScheduledOn(h, _todayStr));
+  const restingHabits  = habits.filter(h => !isScheduledOn(h, _todayStr));
+  const displayHabits = reorderMode ? reorderHabitList : todayHabits;
+  const doneToday     = todayHabits.filter(h => {
     const c = checkins[h.id];
     return c?.status === 'done' || c?.status === 'resisted';
   }).length;
@@ -477,7 +484,7 @@ const HomeScreen = ({ navigation }) => {
     const s = streaks[h.id]?.current || 0;
     return s > max ? s : max;
   }, 0);
-  const allDone = habits.length > 0 && doneToday === habits.length;
+  const allDone = todayHabits.length > 0 && doneToday === todayHabits.length;
   const hour    = new Date().getHours();
   const greeting = hour < 5 ? 'Brahma Muhurta' : hour < 12 ? 'Good Morning'
     : hour < 17 ? 'Good Afternoon' : hour < 21 ? 'Good Evening' : 'Good Night';
@@ -498,7 +505,7 @@ const HomeScreen = ({ navigation }) => {
   ];
   let _planTotal = 0, _planDone = 0;
   const _planBlockData = {};
-  for (const h of habits) {
+  for (const h of todayHabits) {
     const dur = h.duration || 0;
     if (!dur) continue;
     const key = h.time_of_day || 'anytime';
@@ -519,12 +526,14 @@ const HomeScreen = ({ navigation }) => {
       <StatusBar barStyle="light-content" />
 
       {/* Daily Intent Screen — overlays everything, shown once per morning */}
-      {showDailyIntent && (
+      {/* DISABLED 2026-12-08 — 'Begin the Day' overlay removed
+{showDailyIntent && (
         <DailyIntentScreen
           alterEgo={alterEgo}
           onDismiss={() => setShowDailyIntent(false)}
         />
       )}
+        */}
 
       <DailyWinModal
         visible={winModal.visible}
@@ -573,7 +582,8 @@ const HomeScreen = ({ navigation }) => {
         </View>
 
         {/* ── Sadhana Streak — the one that counts ── */}
-        {!reorderMode && gamStats?.sadhana && (
+        {/* DISABLED 2026-12-08 — Sadhana streak card removed from Home
+{!reorderMode && gamStats?.sadhana && (
           <TouchableOpacity
             activeOpacity={0.85}
             onPress={() => navigation.navigate('QuickLog')}
@@ -606,9 +616,11 @@ const HomeScreen = ({ navigation }) => {
             <Text style={{ color: colors.gold, fontSize: 22, fontWeight: '300' }}>›</Text>
           </TouchableOpacity>
         )}
+        */}
 
         {/* ── SOS + Quick Log + Read row ── */}
-        {!reorderMode && (
+        {/* DISABLED 2026-12-08 — SOS / Log / Read row removed (Read Letters now in More tab)
+{!reorderMode && (
           <View style={{ flexDirection: 'row', gap: Spacing.md, marginHorizontal: Spacing.xl, marginBottom: Spacing.md }}>
             <TouchableOpacity
               style={{ flex: 1.3, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#FF453A18', borderRadius: Radius.lg, borderWidth: 1, borderColor: '#FF453A40', paddingVertical: 14 }}
@@ -645,9 +657,11 @@ const HomeScreen = ({ navigation }) => {
             </TouchableOpacity>
           </View>
         )}
+        */}
 
         {/* ── Physical Discipline ── */}
-        {!reorderMode && (
+        {/* DISABLED 2026-12-08 — Cold Shower / Hard Thing removed
+{!reorderMode && (
           <View style={{ flexDirection: 'row', gap: Spacing.md, marginHorizontal: Spacing.xl, marginBottom: Spacing.md }}>
             {[
               { key: 'cold',  label: 'Cold Shower', emoji: '🧊', done: coldShower,
@@ -676,6 +690,7 @@ const HomeScreen = ({ navigation }) => {
             ))}
           </View>
         )}
+        */}
 
         {/* ── Reorder banner ── */}
         {reorderMode && (
@@ -735,7 +750,7 @@ const HomeScreen = ({ navigation }) => {
             <View style={{ flex: 1 }}>
               <Text style={{ ...Typography.subheadline, color: colors.blue, fontWeight: '700' }}>{wfoCity} Mode Active</Text>
               <Text style={{ ...Typography.caption1, color: colors.textDim, marginTop: 2 }}>
-                {habits.filter(h => h.is_wfo_skip).length} habits auto-skipped · Tap to manage
+                {todayHabits.filter(h => h.is_wfo_skip).length} habits auto-skipped · Tap to manage
               </Text>
             </View>
             <Text style={{ ...Typography.title3, color: colors.blue, fontWeight: '300' }}>›</Text>
@@ -759,7 +774,7 @@ const HomeScreen = ({ navigation }) => {
               <Text style={{ ...Typography.caption2, color: colors.textDim, letterSpacing: 2 }}>TODAY</Text>
               <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 2 }}>
                 <Text style={{ fontSize: 26, fontWeight: '700', color: allDone ? colors.green : colors.gold }}>{doneToday}</Text>
-                <Text style={{ ...Typography.callout, color: colors.textDim }}>/{habits.length}</Text>
+                <Text style={{ ...Typography.callout, color: colors.textDim }}>/{todayHabits.length}</Text>
               </View>
               <Text style={{ ...Typography.caption1, color: colors.textDim, textAlign: 'center' }}>
                 {allDone ? '☸ All won' : 'battles won'}
@@ -964,6 +979,21 @@ const HomeScreen = ({ navigation }) => {
           );
         })}
 
+        {/* ── Rest-day habits (scheduled on other days) ── */}
+        {!reorderMode && restingHabits.length > 0 && (
+          <View style={{ marginHorizontal: Spacing.xl, marginTop: Spacing.md, padding: Spacing.md, borderRadius: Radius.lg, borderWidth: 1, borderColor: colors.separator, backgroundColor: colors.backgroundCard }}>
+            <Text style={{ ...Typography.caption2, color: colors.textDim, letterSpacing: 1.5, fontWeight: '700', marginBottom: 6 }}>
+              🌙 RESTING TODAY · {restingHabits.length}
+            </Text>
+            {restingHabits.map(h => (
+              <TouchableOpacity key={h.id} onPress={() => navigation.navigate('HabitDetail', { habitId: h.id })} style={{ flexDirection: 'row', paddingVertical: 4 }}>
+                <Text numberOfLines={1} style={{ ...Typography.footnote, color: colors.textMuted, flex: 1 }}>{h.icon} {h.name}</Text>
+                <Text style={{ ...Typography.caption1, color: colors.textDim }}>{scheduleLabel(h)}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+
         {/* ── Empty state ── */}
         {habits.length === 0 && (
           <View style={{ alignItems: 'center', paddingHorizontal: 40, paddingVertical: 60, gap: 14 }}>
@@ -997,7 +1027,7 @@ const HomeScreen = ({ navigation }) => {
             onPress={async () => {
               try {
                 await sendDailyWhatsApp({
-                  alterEgo, habits, checkins, streaks,
+                  alterEgo, habits: todayHabits, checkins, streaks,
                   totalXP:    gamStats?.totalXP    || 0,
                   todayXP:    0,
                   karmaScore: gamStats?.karmaScore || 0,

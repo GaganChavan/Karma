@@ -13,6 +13,7 @@ import { SafeAreaView }  from 'react-native-safe-area-context';
 import { useTheme, Typography, Spacing, Radius, HabitColors, HabitIcons } from '../constants/colors';
 import { createHabit, updateHabit, getHabitById, archiveHabit, setHabitCategory } from '../database/habitService';
 import { scheduleHabitNotification, cancelHabitNotification, requestNotificationPermission } from '../services/notificationService';
+import { WEEKDAYS, ALL_DAYS, normaliseSchedule } from '../utils/schedule';
 
 // SIP Categories — same as SIPMigrationScreen
 const SIP_CATEGORIES = [
@@ -77,8 +78,8 @@ const AddHabitScreen = ({ navigation, route }) => {
         icon:                  h.icon,
         color:                 h.color,
         category:              h.category || null,
-        frequency:             h.frequency,
-        days:                  h.days,
+        frequency:             h.frequency === 'specific_days' ? 'specific_days' : 'daily',
+        days:                  h.days || ALL_DAYS,
         time_of_day:           h.time_of_day || 'anytime',
         is_quantifiable:       h.is_quantifiable || 0,
         daily_target:          h.daily_target ? String(h.daily_target) : '1',
@@ -91,7 +92,7 @@ const AddHabitScreen = ({ navigation, route }) => {
         punishment_sensitivity:h.punishment_sensitivity,
         duration:              h.duration || 15,
       });
-      setSelDays(new Set(h.days.split(',')));
+      setSelDays(new Set((h.days || ALL_DAYS).split(',')));
     } catch (err) {
       Alert.alert('Error', err.message);
       navigation.goBack();
@@ -148,7 +149,8 @@ const AddHabitScreen = ({ navigation, route }) => {
       const data = {
         ...form,
         goal_days:       form.goal_days ? parseInt(form.goal_days) : 0,
-        days:            form.frequency === 'daily' ? '1,2,3,4,5,6,7' : form.days,
+        // all 7 days selected → stored as daily
+        ...normaliseSchedule(form.frequency, form.days),
         is_quantifiable: form.is_quantifiable ? 1 : 0,
         daily_target:    parseFloat(form.daily_target)  || 1,
         weekly_target:   parseInt(form.weekly_target)   || 5,
@@ -413,6 +415,59 @@ const AddHabitScreen = ({ navigation, route }) => {
             )}
           </View>
 
+          {/* ── Schedule: which days this habit is due ── */}
+          <Text style={[styles.groupLabel, { color: colors.textDim }]}>SCHEDULE</Text>
+          <View style={[styles.group, { backgroundColor: colors.backgroundCard, borderColor: colors.separator }]}>
+            {[
+              { key: 'daily',         label: 'Every Day',     desc: 'Due all 7 days' },
+              { key: 'specific_days', label: 'Specific Days', desc: 'Due only on the days you pick — other days are rest days' },
+            ].map((f, i) => (
+              <View key={f.key}>
+                {i > 0 && <View style={[styles.separator, { backgroundColor: colors.separator }]} />}
+                <Pressable
+                  style={({ pressed }) => [styles.row, pressed && { opacity: 0.7 }]}
+                  onPress={() => {
+                    _set('frequency', f.key);
+                    if (f.key === 'daily') { setSelDays(new Set(ALL_DAYS.split(','))); _set('days', ALL_DAYS); }
+                  }}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ ...Typography.callout, color: colors.textPrimary }}>{f.label}</Text>
+                    <Text style={{ ...Typography.caption1, color: colors.textDim, marginTop: 3 }}>{f.desc}</Text>
+                  </View>
+                  {form.frequency === f.key && (
+                    <Text style={{ ...Typography.callout, fontWeight: '700', color: accent }}>✓</Text>
+                  )}
+                </Pressable>
+              </View>
+            ))}
+            {form.frequency === 'specific_days' && (
+              <View style={{ borderTopWidth: 1, borderTopColor: colors.separator, padding: Spacing.lg }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                  {WEEKDAYS.map(d => {
+                    const on = selDays.has(d.key);
+                    return (
+                      <Pressable
+                        key={d.key}
+                        onPress={() => _toggleDay(d.key)}
+                        style={({ pressed }) => [styles.dayPill, {
+                          backgroundColor: on ? colors.goldAlpha15 : colors.backgroundElevated,
+                          borderColor:     on ? colors.goldAlpha40 : colors.separator,
+                          opacity: pressed ? 0.7 : 1,
+                        }]}
+                      >
+                        <Text style={{ ...Typography.caption1, fontWeight: '700', color: on ? colors.gold : colors.textMuted }}>{d.label}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <Text style={{ ...Typography.caption2, color: colors.textDim, marginTop: Spacing.sm }}>
+                  {selDays.size} day{selDays.size !== 1 ? 's' : ''} a week · rest days don't count against you
+                </Text>
+              </View>
+            )}
+          </View>
+
           {/* ── Streak Mode ── */}
           <Text style={[styles.groupLabel, { color: colors.textDim }]}>STREAK MODE</Text>
           <View style={[styles.group, { backgroundColor: colors.backgroundCard, borderColor: colors.separator }]}>
@@ -672,6 +727,7 @@ const styles = StyleSheet.create({
   separator:    { height: 1, marginHorizontal: Spacing.lg },
   numInput:     { borderRadius: Radius.md, borderWidth: 1, padding: Spacing.md, ...Typography.callout, textAlign: 'center' },
   unitPill:     { borderRadius: Radius.full, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 7 },
+  dayPill:      { borderRadius: Radius.full, borderWidth: 1, width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },
   numPill:      { borderRadius: Radius.full, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 10, minWidth: 52, alignItems: 'center' },
   saveBtn:      { borderRadius: Radius.lg, paddingVertical: 18, alignItems: 'center', marginTop: Spacing.xxl },
   modalOverlay: { flex: 1, justifyContent: 'flex-end' },

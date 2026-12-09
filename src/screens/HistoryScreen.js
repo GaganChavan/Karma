@@ -17,6 +17,7 @@ import { APP_BIRTH }      from '../constants/appConfig';
 import {
   getAllHabits, editPastCheckin,
 } from '../database/habitService';
+import { checkinXPDelta } from '../constants/xpConfig';
 import { getDatabase }    from '../database/database';
 
 // Phase E: auto_skipped entry — built dynamically using theme colors below
@@ -44,12 +45,10 @@ const getStatusColor = (status, colors) => {
 };
 
 // XP hint for edit dialog
-// XP values mirroring XP_VALUES in gamificationService
-const _STATUS_XP = { done: 1, resisted: 2, missed: -2, slip: -5, skipped: 0, auto_skipped: -2 };
-
+// Uses the shared XP config — same numbers editPastCheckin() applies
 const _getXPHint = (oldStatus, newStatus) => {
   if (!oldStatus || !newStatus || oldStatus === newStatus) return '';
-  const delta = (_STATUS_XP[newStatus] ?? 0) - (_STATUS_XP[oldStatus] ?? 0);
+  const delta = checkinXPDelta(oldStatus, newStatus);
   if (delta === 0) return '';
   const sign = delta > 0 ? '+' : '';
   const note = oldStatus === 'auto_skipped' && delta > 0 ? ' (auto-skip penalty refunded)' : '';

@@ -18,7 +18,7 @@ import { SafeAreaView }    from 'react-native-safe-area-context';
 import { useFocusEffect }  from '@react-navigation/native';
 import { useTheme, Typography, Spacing, Radius } from '../constants/colors';
 import { DateUtils }       from '../utils/dateUtils';
-import { getAllHabits, getStreak, getSetting } from '../database/habitService';
+import { getAllHabits, getStreak, getSetting, getOpportunities, isWin } from '../database/habitService';
 import {
   getFullStats, MILESTONE_INFO, JOURNEY_BADGES,
   getEarnedJourneyBadges, getKarmaTitle,
@@ -247,10 +247,21 @@ const StatsScreen = ({ navigation }) => {
         checkinMap[c.date].push(c);
       });
 
+      // ── Opportunity records (same rule as Karma / streaks / dashboard) ──
+      // due days only, intentional skips excluded, today = logged only.
+      const opps = await getOpportunities(APP_BIRTH, todayStr);
+      const oppByDate = {}, oppByHabit = {};
+      opps.forEach(o => {
+        (oppByDate[o.date] = oppByDate[o.date] || []).push(o);
+        (oppByHabit[o.habit_id] = oppByHabit[o.habit_id] || []).push(o);
+      });
+      const winsIn = (list) => (list || []).filter(o => isWin(o.status)).length;
+
       const milestones    = await db.getAllAsync('SELECT * FROM milestones ORDER BY achieved_at DESC') || [];
-      const totalDone     = await db.getFirstAsync("SELECT COUNT(*) as count FROM checkins WHERE status IN ('done','resisted')");
+      const totalDone     = { count: winsIn(opps) };
       const monthStart    = DateUtils.toDateString(new Date(today.getFullYear(), today.getMonth(), 1));
-      const monthDone     = await db.getFirstAsync("SELECT COUNT(*) as count FROM checkins WHERE date >= ? AND status IN ('done','resisted')", [monthStart]);
+      const monthOpps     = opps.filter(o => o.date >= monthStart);
+      const monthDone     = { count: winsIn(monthOpps) };
       const allStreaks     = await Promise.all(habits.map(h => getStreak(h.id)));
       const bestStreak    = allStreaks.reduce((max, s) => s.longest > max ? s.longest : max, 0);
 
@@ -258,21 +269,10 @@ const StatsScreen = ({ navigation }) => {
       const habitStats = await Promise.all(habits.map(async (h, i) => {
         const streak = allStreaks[i] || { current: 0, longest: 0 };
 
-        const done = await db.getFirstAsync(
-          "SELECT COUNT(*) as count FROM checkins WHERE habit_id = ? AND status IN ('done','resisted')",
-          [h.id]
-        );
-        const skipped = await db.getFirstAsync(
-          "SELECT COUNT(*) as count FROM checkins WHERE habit_id = ? AND status IN ('skipped','auto_skipped')",
-          [h.id]
-        );
-
-        const habitBirth     = (h.created_at || APP_BIRTH).substring(0, 10);
-        const effectiveStart = habitBirth > APP_BIRTH ? habitBirth : APP_BIRTH;
-        const startD         = new Date(effectiveStart + 'T00:00:00');
-        const daysSince      = Math.floor((today - startD) / 86400000) + 1;
-        const possibleDays   = Math.max(1, daysSince - (skipped?.count || 0));
-        const rate           = Math.min(100, Math.round(((done?.count || 0) / possibleDays) * 100));
+        // wins ÷ opportunities (was: auto-skipped days removed from the denominator)
+        const mine  = oppByHabit[h.id] || [];
+        const done  = { count: winsIn(mine) };
+        const rate  = mine.length ? Math.min(100, Math.round((done.count / mine.length) * 100)) : 0;
 
         // Per-habit milestones (for badges tab)
         const habitMilestones = milestones.filter(m => m.habit_id === h.id);
@@ -291,11 +291,8 @@ const StatsScreen = ({ navigation }) => {
         weeks.push(weekDates);
       }
       const weeklyRates = weeks.slice(2).map(weekDates => {
-        if (habits.length === 0) return 0;
-        const done = weekDates.reduce((acc, date) =>
-          acc + (checkinMap[date] || []).filter(c => c.status === 'done' || c.status === 'resisted').length
-        , 0);
-        return Math.round((done / (habits.length * 7)) * 100);
+        const wk = weekDates.flatMap(date => oppByDate[date] || []);
+        return wk.length ? Math.round((winsIn(wk) / wk.length) * 100) : 0;
       });
 
       const firstCheckin  = await db.getFirstAsync('SELECT MIN(date) as first_date FROM checkins');
@@ -310,9 +307,9 @@ const StatsScreen = ({ navigation }) => {
         hd.setDate(hd.getDate() + 1);
       }
       const heatmapData = heatmapDates.map(date => {
-        const dayC = checkinMap[date] || [];
-        const done = dayC.filter(c => c.status === 'done' || c.status === 'resisted').length;
-        const rate = habits.length > 0 ? done / habits.length : 0;
+        const dayC = oppByDate[date] || [];          // that day's opportunities
+        const done = winsIn(dayC);
+        const rate = dayC.length > 0 ? done / dayC.length : 0;
         let level  = 'empty';
         if (dayC.length > 0 && rate === 1)  level = 'all';
         else if (dayC.length > 0 && rate > 0) level = 'partial';
@@ -336,6 +333,7 @@ const StatsScreen = ({ navigation }) => {
         totalDone: totalDone?.count || 0,
         bestStreak,
         monthDone: monthDone?.count || 0,
+        monthOpps: monthOpps.length,
         appStartDate,
       });
       setGamStats(gam);
@@ -554,7 +552,7 @@ const StatsScreen = ({ navigation }) => {
               const daysElapsed = now.getDate();
               const habitCount  = data?.habits?.length || 0;
               if (habitCount === 0) return null;
-              const monthPossible  = Math.max(1, habitCount * daysElapsed);
+              const monthPossible  = Math.max(1, data?.monthOpps || 0);   // opportunities this month
               const monthRate      = Math.min(100, Math.round(((data?.monthDone || 0) / monthPossible) * 100));
               const perfectDays    = (data?.heatmapData || []).filter(d => d.level === 'all' && d.date >= monthStart).length;
               const rateColor      = monthRate >= 70 ? colors.green : monthRate >= 40 ? colors.gold : colors.red;
@@ -634,7 +632,7 @@ const StatsScreen = ({ navigation }) => {
           return (
             <>
               <Text style={{ ...Typography.caption1, color: colors.textDim, marginBottom: Spacing.lg }}>
-                Completion % = done days ÷ expected days (excludes skips)
+                Completion % = wins ÷ due days (skips and rest days excluded; today counts once logged)
               </Text>
               {allStats.length === 0 && (
                 <Text style={{ ...Typography.body, color: colors.textDim, textAlign: 'center', padding: 40 }}>No habits yet.</Text>

@@ -202,7 +202,7 @@ export const getNeuralProgress = async (habitId) => {
     const db     = await getDatabase();
     const result = await db.getFirstAsync(
       `SELECT COUNT(*) as count FROM checkins
-       WHERE habit_id = ? AND status IN ('done','resisted')`,
+       WHERE habit_id = ? AND status IN ('done','resisted') AND counts = 1`,
       [habitId]
     );
     const completedDays = result?.count || 0;
@@ -254,8 +254,8 @@ export const getBeforeNowData = async (alterEgo = 'Gagan') => {
     const earlyResult = await db.getFirstAsync(
       `SELECT COUNT(*) as total,
               SUM(CASE WHEN status IN ('done','resisted') THEN 1 ELSE 0 END) as done
-       FROM checkins WHERE date >= ? AND date < ?`,
-      [fmt(ninetyDaysAgo), fmt(sixtyDaysAgo)]
+       FROM checkins WHERE date >= ? AND date < ? AND counts = 1 AND status != 'skipped' AND (date < ? OR status != 'auto_skipped')`,
+      [fmt(ninetyDaysAgo), fmt(sixtyDaysAgo), fmt(today)]
     );
     const earlyRate = earlyResult?.total > 0
       ? Math.round((earlyResult.done / earlyResult.total) * 100)
@@ -264,15 +264,15 @@ export const getBeforeNowData = async (alterEgo = 'Gagan') => {
     const recentResult = await db.getFirstAsync(
       `SELECT COUNT(*) as total,
               SUM(CASE WHEN status IN ('done','resisted') THEN 1 ELSE 0 END) as done
-       FROM checkins WHERE date >= ?`,
-      [fmt(thirtyDaysAgo)]
+       FROM checkins WHERE date >= ? AND counts = 1 AND status != 'skipped' AND (date < ? OR status != 'auto_skipped')`,
+      [fmt(thirtyDaysAgo), fmt(today)]
     );
     const recentRate = recentResult?.total > 0
       ? Math.round((recentResult.done / recentResult.total) * 100)
       : 0;
 
     const totalResult = await db.getFirstAsync(
-      "SELECT COUNT(*) as count FROM checkins WHERE status IN ('done','resisted')"
+      "SELECT COUNT(*) as count FROM checkins WHERE status IN ('done','resisted') AND counts = 1"
     );
 
     const habits    = await db.getAllAsync(
@@ -285,11 +285,11 @@ export const getBeforeNowData = async (alterEgo = 'Gagan') => {
     const bestEver     = allStreaks.reduce((max, s) => s.longest > max ? s.longest : max, 0);
 
     const slips90 = await db.getFirstAsync(
-      "SELECT COUNT(*) as count FROM checkins WHERE status = 'slip' AND date >= ?",
+      "SELECT COUNT(*) as count FROM checkins WHERE status = 'slip' AND counts = 1 AND date >= ?",
       [fmt(ninetyDaysAgo)]
     );
     const slips30 = await db.getFirstAsync(
-      "SELECT COUNT(*) as count FROM checkins WHERE status = 'slip' AND date >= ?",
+      "SELECT COUNT(*) as count FROM checkins WHERE status = 'slip' AND counts = 1 AND date >= ?",
       [fmt(thirtyDaysAgo)]
     );
 

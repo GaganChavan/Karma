@@ -15,6 +15,7 @@ import {
 } from '../database/habitService';
 import { isWFOMode } from '../services/wfoService';
 import { runPostCheckin, getSadhanaStreak, getFullStats } from '../services/gamificationService';
+import { isScheduledOn } from '../utils/schedule';
 import { scheduleConfigurableNotifications } from '../services/notificationService';
 import DailyWinModal from '../components/DailyWinModal';
 
@@ -47,7 +48,8 @@ const QuickLogScreen = ({ navigation }) => {
       ]);
       const map = {};
       c.forEach(x => { map[x.habit_id] = x; });
-      setHabits(h); setCheckins(map); setWfoMode(wfo); setSadhana(s);
+      // rest days hidden
+      setHabits((h || []).filter(x => isScheduledOn(x, new Date()))); setCheckins(map); setWfoMode(wfo); setSadhana(s);
     } catch (e) {
       Alert.alert('Error', e.message);
     } finally {

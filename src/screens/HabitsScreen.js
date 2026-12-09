@@ -17,6 +17,7 @@ import {
   getPausedHabits, pauseHabit, resumeHabit,
 } from '../database/habitService';
 import { cancelHabitNotification } from '../services/notificationService';
+import { scheduleLabel } from '../utils/schedule';
 
 // Phase F-2: Category config for tags
 const CATEGORY_TAG = {
@@ -246,7 +247,7 @@ const HabitsScreen = ({ navigation }) => {
             </Text>
             <Text style={{ ...Typography.caption1, color: colors.textDim }}>·</Text>
             <Text style={{ ...Typography.caption1, color: colors.textDim }}>
-              {habit.frequency_type === 'weekly' ? `${habit.weekly_target}×/week` : 'Daily'}
+              {habit.frequency_type === 'weekly' ? `${habit.weekly_target}×/week` : scheduleLabel(habit)}
             </Text>
             {habit.is_quantifiable ? (
               <>

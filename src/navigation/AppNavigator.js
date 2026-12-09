@@ -8,6 +8,7 @@ import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createStackNavigator }     from '@react-navigation/stack';
 import { useTheme, Typography }      from '../constants/colors';
 
+import SystemDashboardScreen     from '../screens/SystemDashboardScreen';
 import HomeScreen                from '../screens/HomeScreen';
 import AddHabitScreen            from '../screens/AddHabitScreen';
 import HabitDetailScreen         from '../screens/HabitDetailScreen';
@@ -24,10 +25,10 @@ import BeforeNowScreen           from '../screens/BeforeNowScreen';
 import NotificationSettingsScreen from '../screens/NotificationSettingsScreen';  // Phase F-4
 import KnowKarmaScreen            from '../screens/KnowKarmaScreen';
 import ScheduleScreen             from '../screens/ScheduleScreen';
-import SOSScreen                  from '../screens/SOSScreen';
+// import SOSScreen                  from '../screens/SOSScreen';   // DISABLED 2026-12-08: SOS off
 import MotivationScreen           from '../screens/MotivationScreen';
 import ClarityJournalScreen       from '../screens/ClarityJournalScreen';
-import DailyIntentScreen          from '../screens/DailyIntentScreen';
+// import DailyIntentScreen          from '../screens/DailyIntentScreen';   // DISABLED 2026-12-08: Begin the Day off
 import ToDoScreen                 from '../screens/ToDoScreen';
 import QuickLogScreen             from '../screens/QuickLogScreen';
 
@@ -37,6 +38,7 @@ const Stack = createStackNavigator();
 const KarmaTabBar = ({ state, navigation }) => {
   const { colors } = useTheme();
   const tabs = [
+    { name: 'System',   label: 'System' },
     { name: 'Home',     label: 'Home' },
     { name: 'Habits',   label: 'Habits' },
     { name: 'AddTab',   label: 'Add', isCenter: true },
@@ -93,7 +95,8 @@ const KarmaTabBar = ({ state, navigation }) => {
 };
 
 const TabNavigator = () => (
-  <Tab.Navigator tabBar={props => <KarmaTabBar {...props} />} screenOptions={{ headerShown: false }}>
+  <Tab.Navigator initialRouteName="System" tabBar={props => <KarmaTabBar {...props} />} screenOptions={{ headerShown: false }}>
+    <Tab.Screen name="System"   component={SystemDashboardScreen} />
     <Tab.Screen name="Home"     component={HomeScreen} />
     <Tab.Screen name="Habits"   component={HabitsScreen} />
     <Tab.Screen name="AddTab"   component={HomeScreen} />
@@ -134,16 +137,18 @@ const AppNavigator = () => (
 
     {/* Phase G — Intervention & Motivation */}
     <Stack.Screen name="QuickLog"       component={QuickLogScreen}       options={{ presentation: 'modal', gestureEnabled: true }} />
+    {/* DISABLED 2026-12-08 — SOS off
     <Stack.Screen name="SOS"            component={SOSScreen}            options={{ presentation: 'modal', gestureEnabled: false }} />
+    */}
     <Stack.Screen name="Motivation"     component={MotivationScreen}     options={{ presentation: 'modal', gestureEnabled: true }} />
     <Stack.Screen name="ClarityJournal" component={ClarityJournalScreen} options={{ presentation: 'modal', gestureEnabled: true }} />
   </Stack.Navigator>
 );
 
 const styles = StyleSheet.create({
-  tabBar:     { flexDirection: 'row', borderTopWidth: 1, paddingBottom: Platform.OS === 'ios' ? 24 : 10, paddingTop: 12, paddingHorizontal: 4, alignItems: 'center' },
+  tabBar:     { flexDirection: 'row', borderTopWidth: 1, paddingBottom: Platform.OS === 'ios' ? 24 : 10, paddingTop: 12, paddingHorizontal: 2, alignItems: 'center' },
   tab:        { flex: 1, alignItems: 'center' },
-  tabInner:   { paddingHorizontal: 6, paddingVertical: 6, borderRadius: 20 },
+  tabInner:   { paddingHorizontal: 4, paddingVertical: 6, borderRadius: 20 },
   tabLabel:   { ...Typography.caption1 },
   centerWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', marginTop: -18 },
   centerBtn:  { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.4, shadowRadius: 10, elevation: 8 },

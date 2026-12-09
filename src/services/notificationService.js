@@ -13,6 +13,7 @@ import * as IntentLauncher from 'expo-intent-launcher';
 import { Platform, Alert }  from 'react-native';
 import { getAllHabits, getSetting } from '../database/habitService';
 import { getSadhanaStreak }         from './gamificationService';
+import { parseDays, toExpoWeekday }  from '../utils/schedule';
 
 // ── Notification Handler Config ───────────────────────────────────────
 export const configureNotifications = () => {
@@ -59,8 +60,9 @@ export const DEFAULT_NOTIFICATION_CONFIGS = [
     message: 'Midday check. Log what is done so far — 20 seconds.' },
   { id: 'afternoon_habits',  name: 'Afternoon Habits',    enabled: true, time: '16:00', deepLink: 'Home',             days: [1,2,3,4,5,6,7],
     message: 'Afternoon. Do not let the day drift. Open your board.' },
-  { id: 'danger_zone',       name: 'Evening Danger Zone', enabled: true, time: '18:00', deepLink: 'SOS',              days: [1,2,3,4,5,6,7],
-    message: 'Evening. This is where discipline breaks for most. Stay present, {name}.' },
+  // DISABLED 2026-12-08: Evening Danger Zone (opened SOS) removed
+  // { id: 'danger_zone',       name: 'Evening Danger Zone', enabled: true, time: '18:00', deepLink: 'SOS',              days: [1,2,3,4,5,6,7],
+  //     message: 'Evening. This is where discipline breaks for most. Stay present, {name}.' },
   { id: 'evening_log',       name: 'Evening Log',         enabled: true, time: '20:00', deepLink: 'QuickLog',         days: [1,2,3,4,5,6,7],
     message: 'Log your day now. Honesty tonight builds tomorrow. Sadhana streak: {streak}.' },
   { id: 'streak_protection', name: 'Sadhana Streak',      enabled: true, time: '21:00', deepLink: 'QuickLog',         days: [1,2,3,4,5,6,7],
@@ -76,7 +78,8 @@ export const getNotificationConfigs = async () => {
     if (!raw) return DEFAULT_NOTIFICATION_CONFIGS;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return DEFAULT_NOTIFICATION_CONFIGS;
-    return parsed;
+    // DISABLED 2026-12-08: Danger Zone / SOS slot is off — filter it out of saved configs too
+    return parsed.filter(c => c?.id !== 'danger_zone' && c?.deepLink !== 'SOS');
   } catch {
     return DEFAULT_NOTIFICATION_CONFIGS;
   }
@@ -275,13 +278,34 @@ export const scheduleHabitNotification = async (habit) => {
       return 'hard_alarm';
     }
 
+    const content = {
+      title: `☸ Karma — ${habit.name}`,
+      body:  _getNotificationBody(habit),
+      data:  { habitId: habit.id, type: 'habit_reminder' },
+      sound: true,
+    };
+
+    // Specific-days habit → one weekly reminder per scheduled day (no reminders on rest days)
+    if (habit.frequency === 'specific_days') {
+      let firstId = null;
+      for (const appDay of parseDays(habit.days)) {
+        const id = await Notifications.scheduleNotificationAsync({
+          content,
+          trigger: {
+            type:    Notifications.SchedulableTriggerInputTypes.WEEKLY,
+            weekday: toExpoWeekday(appDay),   // Expo: 1=Sun … 7=Sat
+            hour,
+            minute,
+          },
+        });
+        firstId = firstId || id;
+      }
+      console.log(`✅ Weekly reminders scheduled for "${habit.name}" (${habit.days}) at ${habit.reminder_time}`);
+      return firstId;
+    }
+
     const notifId = await Notifications.scheduleNotificationAsync({
-      content: {
-        title: `☸ Karma — ${habit.name}`,
-        body:  _getNotificationBody(habit),
-        data:  { habitId: habit.id, type: 'habit_reminder' },
-        sound: true,
-      },
+      content,
       trigger: {
         type:    Notifications.SchedulableTriggerInputTypes.DAILY,
         hour,

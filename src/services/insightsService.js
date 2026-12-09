@@ -4,6 +4,7 @@
 // Bug fixed: "7/7 days" false positive when 7 done out of 13 total days.
 
 import { getDatabase } from '../database/database';
+import { getOpportunities, isWin } from '../database/habitService';
 
 import { APP_BIRTH } from '../constants/appConfig';
 
@@ -31,24 +32,18 @@ export const generateInsights = async () => {
 
     const today = new Date();
 
+    const todayStr = _localDate(today);
     for (const habit of habits) {
-      // Get all checkins in the 30-day window
-      const checkins = await db.getAllAsync(
-        `SELECT date, status FROM checkins
-         WHERE habit_id = ? AND date >= ? ORDER BY date ASC`,
-        [habit.id, fromDate]
-      ) || [];
+      // Opportunity records in the 30-day window (same rule as Karma):
+      // due days only, intentional skips excluded, today = logged only
+      const checkins     = await getOpportunities(fromDate, todayStr, habit.id);
+      const expectedDays = checkins.length;
 
-      // FIXED: denominator = expected days since habit was created (or window start)
-      const habitBirth    = (habit.created_at || APP_BIRTH).substring(0, 10);
-      const effectiveStart = habitBirth > fromDate ? habitBirth : fromDate;
-      const startD         = new Date(effectiveStart + 'T00:00:00');
-      const expectedDays   = Math.floor((today - startD) / 86400000) + 1;
+      // Need at least 5 opportunities AND at least 3 logged entries for meaningful insight
+      const logged = checkins.filter(c => c.status !== 'auto_skipped').length;
+      if (expectedDays < 5 || logged < 3) continue;
 
-      // Need at least 5 expected days AND at least 3 logged entries for meaningful insight
-      if (expectedDays < 5 || checkins.length < 3) continue;
-
-      const done    = checkins.filter(c => c.status === 'done' || c.status === 'resisted').length;
+      const done    = checkins.filter(c => isWin(c.status)).length;
       const rate    = expectedDays > 0 ? Math.round((done / expectedDays) * 100) : 0;
 
       if (habit.type === 'build') {
@@ -432,8 +427,8 @@ const _analyzeCrossHabitCorrelation = async (habits, db, fromDate) => {
       const h2 = buildHabits[j];
 
       const [m1, m2] = await Promise.all([
-        db.getAllAsync(`SELECT date FROM checkins WHERE habit_id = ? AND date >= ? AND status IN ('missed','auto_skipped')`, [h1.id, fromDate]),
-        db.getAllAsync(`SELECT date FROM checkins WHERE habit_id = ? AND date >= ? AND status IN ('missed','auto_skipped')`, [h2.id, fromDate]),
+        db.getAllAsync(`SELECT date FROM checkins WHERE habit_id = ? AND date >= ? AND counts = 1 AND status IN ('missed','auto_skipped')`, [h1.id, fromDate]),
+        db.getAllAsync(`SELECT date FROM checkins WHERE habit_id = ? AND date >= ? AND counts = 1 AND status IN ('missed','auto_skipped')`, [h2.id, fromDate]),
       ]);
 
       if (!m1 || m1.length < 3 || !m2 || m2.length < 3) continue;
@@ -465,19 +460,10 @@ const _analyzeOverall = async (habits, db, fromDate, today) => {
   let bestRate  = 0;
 
   for (const h of habits.filter(h => h.type === 'build')) {
-    const habitBirth    = (h.created_at || fromDate).substring(0, 10);
-    const effectiveStart = habitBirth > fromDate ? habitBirth : fromDate;
-    const startD         = new Date(effectiveStart + 'T00:00:00');
-    const expectedDays   = Math.floor((today - startD) / 86400000) + 1;
-
+    const opps         = await getOpportunities(fromDate, _localDate(today), h.id);
+    const expectedDays = opps.length;
     if (expectedDays < 5) continue;
-
-    const stats = await db.getFirstAsync(
-      `SELECT SUM(CASE WHEN status IN ('done','resisted') THEN 1 ELSE 0 END) as done
-       FROM checkins WHERE habit_id = ? AND date >= ?`,
-      [h.id, fromDate]
-    );
-    const rate = expectedDays > 0 ? ((stats?.done || 0) / expectedDays) * 100 : 0;
+    const rate = (opps.filter(o => isWin(o.status)).length / expectedDays) * 100;
     if (rate > bestRate) { bestRate = rate; bestHabit = h; }
   }
 
@@ -498,7 +484,7 @@ const _analyzeOverall = async (habits, db, fromDate, today) => {
     `SELECT m.date, m.energy,
             SUM(CASE WHEN c.status IN ('done','resisted') THEN 1 ELSE 0 END) as habits_done
      FROM mood_logs m
-     LEFT JOIN checkins c ON c.date = m.date
+     LEFT JOIN checkins c ON c.date = m.date AND c.counts = 1
      WHERE m.date >= ? AND m.time_of_day = 'morning'
      GROUP BY m.date`,
     [fromDate]

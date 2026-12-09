@@ -7,7 +7,13 @@
 // PERF FIX: getKarmaScore replaced N+1 per-habit queries with a single GROUP BY query
 
 import { getDatabase }          from '../database/database';
-import { getSetting, setSetting } from '../database/habitService';
+import {
+  getSetting, setSetting, applyXP,
+  evaluatePerfectDay, settlePerfectDay, recordMilestone,
+  getOpportunities, isWin,
+} from '../database/habitService';
+import { XP_VALUES, checkinXPDelta } from '../constants/xpConfig';
+import { isScheduledOn } from '../utils/schedule';
 import { APP_BIRTH, GOAL_NAME }  from '../constants/appConfig';
 
 // ── Timezone-safe local date helper ──────────────────────────────────
@@ -43,31 +49,8 @@ const _daysSinceBirth = () => {
   return Math.max(0, Math.floor((new Date() - start) / 86400000));
 };
 
-// ── XP VALUES ─────────────────────────────────────────────────────────
-export const XP_VALUES = {
-  habit_done:        1,
-  habit_resisted:    2,
-  showed_up:         1,   // first real log of the day — rewards showing up
-  habit_undo_done:  -1,
-  habit_undo_resist:-2,
-  skipped:           0,
-  auto_skipped:     -2,
-  missed:           -1,
-  slip:             -5,
-  wfo_skipped:       0,
-  perfect_day:       5,
-  milestone_3:       3,
-  milestone_7:       5,
-  milestone_14:      8,
-  milestone_21:     10,
-  milestone_30:     15,
-  milestone_48:     10,
-  milestone_60:     20,
-  milestone_75:     15,
-  milestone_90:     30,
-  milestone_180:    50,
-  milestone_365:   100,
-};
+// ── XP VALUES ── single source of truth lives in constants/xpConfig.js
+export { XP_VALUES };
 
 // ── KARMA TITLES (based on Karma Score 0–1000 AND days since APP_BIRTH) ──
 // Both minScore AND minDays must be met to unlock a title.
@@ -147,35 +130,14 @@ export const getLevelFromXP = (xp) => {
 };
 
 // ── CHECKIN XP CALCULATOR (single source of truth) ────────────────────
-export const calculateCheckinXP = (previousStatus, newStatus) => {
-  if (previousStatus === newStatus) return 0;
-  const getBaseXP = (status) => {
-    switch (status) {
-      case 'done':         return XP_VALUES.habit_done;
-      case 'resisted':     return XP_VALUES.habit_resisted;
-      case 'missed':       return XP_VALUES.missed;
-      case 'slip':         return XP_VALUES.slip;
-      case 'skipped':      return XP_VALUES.skipped;
-      case 'auto_skipped': return XP_VALUES.auto_skipped;
-      default:             return 0;
-    }
-  };
-  return getBaseXP(newStatus) - (previousStatus ? getBaseXP(previousStatus) : 0);
-};
+export const calculateCheckinXP = (previousStatus, newStatus) => checkinXPDelta(previousStatus, newStatus);
 
 // ── AWARD XP — no floor, XP can go negative ───────────────────────────
 export const awardXP = async (amount, reason, habitId = null) => {
   if (!amount || amount === 0) return 0;
   try {
-    const db       = await getDatabase();
-    const current  = await getSetting('total_xp');
-    const newXP    = parseInt(current || '0') + amount;
-    await setSetting('total_xp', String(newXP));
-    await db.runAsync(
-      'INSERT INTO xp_log (habit_id, xp, reason, date) VALUES (?, ?, ?, datetime("now","localtime"))',
-      [habitId, amount, reason || 'XP']
-    );
-    return newXP;
+    // total_xp + xp_log written in one transaction (habitService.applyXP)
+    return (await applyXP(habitId, amount, reason || 'XP')) ?? 0;
   } catch (e) {
     console.warn('awardXP:', e.message);
     return 0;
@@ -183,18 +145,13 @@ export const awardXP = async (amount, reason, habitId = null) => {
 };
 
 // Deduct XP for auto-skipped habits (called from App.js runAutoSkip)
+// DEPRECATED 2026-12-09: use habitService.recordAutoSkip() (row + penalty in one transaction). No callers.
 export const deductAutoSkipXP = async (habitId, date) => {
   try {
     const db       = await getDatabase();
     const habitRow = await db.getFirstAsync('SELECT name FROM habits WHERE id = ?', [habitId]);
     const name     = habitRow?.name || `Habit #${habitId}`;
-    await db.runAsync(
-      'INSERT INTO xp_log (habit_id, xp, reason, date) VALUES (?, ?, ?, ?)',
-      [habitId, XP_VALUES.auto_skipped, `Auto-skipped: ${name}`, date]
-    );
-    const current = await getSetting('total_xp');
-    const newXP   = parseInt(current || '0') + XP_VALUES.auto_skipped;
-    await setSetting('total_xp', String(newXP));
+    await applyXP(habitId, XP_VALUES.auto_skipped, `Auto-skipped: ${name}`, date);
   } catch (e) {
     console.warn('deductAutoSkipXP:', e.message);
   }
@@ -202,40 +159,28 @@ export const deductAutoSkipXP = async (habitId, date) => {
 
 // ── PERFECT DAY CHECK ─────────────────────────────────────────────────
 // FIX: was new Date().toISOString().split('T')[0] → wrong date in IST
+// Definition lives in habitService.evaluatePerfectDay (eligible habits only,
+// intentional skips aren't failures, at least one win required).
 export const checkPerfectDay = async () => {
   try {
-    const db      = await getDatabase();
-    const today   = _today();  // TIMEZONE FIX
-    const wfoMode = (await getSetting('wfo_mode')) === 'true';
-    const requiredHabits = await db.getAllAsync(
-      `SELECT id FROM habits WHERE is_active = 1 AND is_paused = 0 ${wfoMode ? 'AND is_wfo_skip = 0' : ''}`
-    ) || [];
-    if (requiredHabits.length === 0) return false;
-    for (const h of requiredHabits) {
-      const c = await db.getFirstAsync(
-        'SELECT status FROM checkins WHERE habit_id = ? AND date = ?', [h.id, today]
-      );
-      if (c?.status !== 'done' && c?.status !== 'resisted') return false;
-    }
-    return true;
+    const db = await getDatabase();
+    return await evaluatePerfectDay(db, _today());
   } catch (e) {
     console.warn('checkPerfectDay:', e.message);
     return false;
   }
 };
 
-// FIX: was new Date().toISOString().split('T')[0]
+// Settles today's perfect_day event: +5 once per date, withdrawn if the day
+// stops being perfect. Returns true only when the bonus was newly awarded.
 export const awardPerfectDayIfEligible = async () => {
   try {
-    const today = _today();  // TIMEZONE FIX
-    const last  = await getSetting('last_perfect_day');
-    if (last === today) return false;
-    const isPerfect = await checkPerfectDay();
-    if (!isPerfect) return false;
-    await awardXP(XP_VALUES.perfect_day, 'Perfect day — all habits complete!');
-    await setSetting('last_perfect_day', today);
-    await checkAndAwardJourneyBadges();
-    return true;
+    const { delta } = await settlePerfectDay(_today());
+    if (delta > 0) {
+      await checkAndAwardJourneyBadges();
+      return true;
+    }
+    return false;
   } catch (e) {
     console.warn('awardPerfectDayIfEligible:', e.message);
     return false;
@@ -262,14 +207,10 @@ export const MILESTONE_INFO = {
 export const checkMilestone = async (habitId, currentStreak) => {
   if (!MILESTONE_DAYS.includes(currentStreak)) return null;
   try {
-    const db       = await getDatabase();
-    const existing = await db.getFirstAsync(
-      'SELECT id FROM milestones WHERE habit_id = ? AND milestone_days = ?', [habitId, currentStreak]
-    );
-    if (existing) return null;
-    await db.runAsync('INSERT INTO milestones (habit_id, milestone_days) VALUES (?, ?)', [habitId, currentStreak]);
     const xp = XP_VALUES[`milestone_${currentStreak}`] || 3;
-    await awardXP(xp, `${currentStreak}-day milestone`, habitId);
+    // milestones row + XP event in one transaction; false = already awarded once
+    const awarded = await recordMilestone(habitId, currentStreak, xp);
+    if (!awarded) return null;
     await checkAndAwardJourneyBadges();
     return { days: currentStreak, xp, ...MILESTONE_INFO[currentStreak] };
   } catch (e) {
@@ -288,81 +229,25 @@ export const getHabitMilestones = async (habitId) => {
 };
 
 // ── KARMA SCORE (0–1000) ──────────────────────────────────────────────
-// FIX: was today.toISOString().split('T')[0] and winStart.toISOString()...
-// FIX: WFO mode now excluded (mirrors checkPerfectDay); N+1 queries → 2 queries
+// wins ÷ opportunities over the last `windowDays` days (today included,
+// but only what's been logged today). Opportunities are check-in records
+// (habitService.getOpportunities), so pausing, archiving, schedule edits
+// and travel mode never rewrite past days. Floored at the season start.
 export const getKarmaScore = async (windowDays = 30) => {
   try {
-    const db       = await getDatabase();
     const today    = new Date();
-    const todayStr = _today();  // TIMEZONE FIX
-
+    const todayStr = _today();
     const winStart = new Date(today);
     winStart.setDate(today.getDate() - (windowDays - 1));
-    const winStartStr = _localDate(winStart);  // TIMEZONE FIX
-    // Floor the window at the later of APP_BIRTH and the current season start
+    const winStartStr = _localDate(winStart);
     const seasonStart = await getSeasonStart();
     const floorDate   = seasonStart > APP_BIRTH ? seasonStart : APP_BIRTH;
-    const effectiveWindowStart = winStartStr > floorDate ? winStartStr : floorDate;
+    const from        = winStartStr > floorDate ? winStartStr : floorDate;
 
-    // WFO fix: exclude WFO-skippable habits when WFO mode is on (mirrors checkPerfectDay)
-    const wfoMode = (await getSetting('wfo_mode')) === 'true';
-    const habits  = await db.getAllAsync(
-      `SELECT id, created_at, frequency, days FROM habits WHERE is_active = 1 AND is_paused = 0${wfoMode ? ' AND is_wfo_skip = 0' : ''}`
-    ) || [];
-    if (habits.length === 0) return 0;
-
-    // Single batch query instead of one query per habit
-    const habitIds     = habits.map(h => h.id);
-    const placeholders = habitIds.map(() => '?').join(',');
-    const rows = await db.getAllAsync(`
-      SELECT
-        habit_id,
-        SUM(CASE WHEN status IN ('done','resisted') THEN 1 ELSE 0 END) as done_count,
-        SUM(CASE WHEN status = 'skipped'            THEN 1 ELSE 0 END) as skipped_count
-      FROM checkins
-      WHERE habit_id IN (${placeholders}) AND date >= ? AND date <= ?
-      GROUP BY habit_id
-    `, [...habitIds, effectiveWindowStart, todayStr]) || [];
-
-    const summaryMap = {};
-    for (const row of rows) summaryMap[row.habit_id] = row;
-
-    let totalPossible = 0;
-    let totalDone     = 0;
-
-    for (const habit of habits) {
-      const habitBirth = (habit.created_at || APP_BIRTH).substring(0, 10);
-      const start      = habitBirth > effectiveWindowStart ? habitBirth : effectiveWindowStart;
-      const startD     = new Date(start    + 'T00:00:00');
-      const endD       = new Date(todayStr + 'T00:00:00');
-
-      // Count only days the habit was actually scheduled — rest days don't count against you
-      let scheduledDays = 0;
-      if (!habit.frequency || habit.frequency === 'daily') {
-        scheduledDays = Math.floor((endD - startD) / 86400000) + 1;
-      } else {
-        const scheduledWeekdays = (habit.days || '1,2,3,4,5,6,7')
-          .split(',').map(s => parseInt(s.trim(), 10));
-        const d = new Date(startD);
-        while (d <= endD) {
-          const jsDay  = d.getDay();
-          const appDay = jsDay === 0 ? 7 : jsDay;
-          if (scheduledWeekdays.includes(appDay)) scheduledDays++;
-          d.setDate(d.getDate() + 1);
-        }
-      }
-      if (scheduledDays <= 0) continue;
-
-      const summary  = summaryMap[habit.id];
-      const skipped  = summary?.skipped_count || 0;
-      const done     = summary?.done_count    || 0;
-      const possible = Math.max(0, scheduledDays - skipped);
-      totalPossible += possible;
-      totalDone     += done;
-    }
-
-    if (totalPossible <= 0) return 0;
-    return Math.min(1000, Math.round((totalDone / totalPossible) * 1000));
+    const rows = await getOpportunities(from, todayStr);
+    if (rows.length === 0) return 0;
+    const wins = rows.filter(r => isWin(r.status)).length;
+    return Math.min(1000, Math.round((wins / rows.length) * 1000));
   } catch (e) {
     console.warn('getKarmaScore:', e.message);
     return 0;
@@ -436,9 +321,9 @@ export const runPostCheckin = async (habitId) => {
 
     const today   = _today();
     const wfoMode = (await getSetting('wfo_mode')) === 'true';
-    const habits  = await db.getAllAsync(
-      `SELECT id FROM habits WHERE is_active = 1 AND is_paused = 0${wfoMode ? ' AND is_wfo_skip = 0' : ''}`
-    ) || [];
+    const habits  = (await db.getAllAsync(
+      `SELECT id, frequency, days FROM habits WHERE is_active = 1 AND is_paused = 0${wfoMode ? ' AND is_wfo_skip = 0' : ''}`
+    ) || []).filter(h => isScheduledOn(h, today));   // rest days don't count
     out.totalToday = habits.length;
     if (habits.length) {
       const ids = habits.map(h => h.id);

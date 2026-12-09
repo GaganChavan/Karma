@@ -5,6 +5,7 @@
 // - New settings keys: sip_migration_done, xp_v2_done, notification_configs
 // - XP v2 recalculation guard (done in gamificationService)
 
+import { STATUS_XP, milestoneXP } from '../constants/xpConfig';
 import * as SQLite from 'expo-sqlite';
 
 let _db = null;
@@ -28,8 +29,9 @@ export const NEW_NOTIF_CONFIGS = [
     message: 'Midday check. Log what is done so far — 20 seconds.' },
   { id: 'afternoon_habits',  name: 'Afternoon Habits',    enabled: true, time: '16:00', deepLink: 'Home',            days: [1,2,3,4,5,6,7],
     message: 'Afternoon. Do not let the day drift. Open your board.' },
-  { id: 'danger_zone',       name: 'Evening Danger Zone', enabled: true, time: '18:00', deepLink: 'SOS',             days: [1,2,3,4,5,6,7],
-    message: 'Evening. This is where discipline breaks for most. Stay present, {name}.' },
+  // DISABLED 2026-12-08: Evening Danger Zone (opened SOS) removed
+  // { id: 'danger_zone',       name: 'Evening Danger Zone', enabled: true, time: '18:00', deepLink: 'SOS',             days: [1,2,3,4,5,6,7],
+  //     message: 'Evening. This is where discipline breaks for most. Stay present, {name}.' },
   { id: 'evening_log',       name: 'Evening Log',         enabled: true, time: '20:00', deepLink: 'QuickLog',        days: [1,2,3,4,5,6,7],
     message: 'Log your day now. Honesty tonight builds tomorrow. Sadhana streak: {streak}.' },
   { id: 'streak_protection', name: 'Sadhana Streak',      enabled: true, time: '21:00', deepLink: 'QuickLog',        days: [1,2,3,4,5,6,7],
@@ -218,6 +220,25 @@ const _runMigrations = async (db) => {
       }
     };
 
+    // XP ledger: event_key ties every XP row to the event that caused it
+    // (checkin:<habit>:<date>, perfect_day:<date>, showed_up:<date>, milestone:<habit>:<days>).
+    // XP for an event is "settled" to a target value, so replays never double-award.
+    try {
+      const xpCols = (await db.getAllAsync('PRAGMA table_info(xp_log)')).map(c => c.name);
+      if (!xpCols.includes('event_key')) {
+        await db.execAsync('ALTER TABLE xp_log ADD COLUMN event_key TEXT');
+        console.log('✅ Migration: xp_log.event_key');
+      }
+      await db.execAsync('CREATE INDEX IF NOT EXISTS idx_xp_log_event ON xp_log(event_key);');
+      // One row per XP event = the XP currently credited for it. PRIMARY KEY is the
+      // unique event identifier — the same event can never be credited twice.
+      await db.execAsync(`CREATE TABLE IF NOT EXISTS xp_events (
+        event_key  TEXT PRIMARY KEY,
+        xp         INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+      );`);
+    } catch (e) { console.warn('xp_log.event_key migration:', e.message); }
+
     // Phase B/C/D
     await addHabitCol('time_of_day',   "TEXT NOT NULL DEFAULT 'anytime'");
     await addHabitCol('is_quantifiable',"INTEGER NOT NULL DEFAULT 0");
@@ -368,15 +389,27 @@ const _runMigrations = async (db) => {
       console.warn('Karma badge reset:', badgeErr.message);
     }
 
+    // Opportunity records: counts=1 → this check-in is a real opportunity
+    // (habit due, active, existed). Karma, streaks, perfect day and the
+    // dashboard count these rows — never the habit's current settings.
+    try {
+      const ckCols = (await db.getAllAsync('PRAGMA table_info(checkins)')).map(c => c.name);
+      if (!ckCols.includes('counts')) {
+        await db.execAsync('ALTER TABLE checkins ADD COLUMN counts INTEGER NOT NULL DEFAULT 1');
+        console.log('✅ Migration: checkins.counts');
+      }
+    } catch (e) { console.warn('checkins.counts migration:', e.message); }
+
   } catch (err) {
     console.warn('Migration warning:', err.message);
   }
 };
 
 // ── XP v2 Recalculation ──────────────────────────────────────────────
-// Wipes old xp_log, recalculates everything at new rates:
-// done=+1, resisted=+2, missed=-2, slip=-5, skipped=0, auto_skipped=-2
-// milestone XP at new values
+// Rebuilds habit XP from check-ins + milestones using the SHARED XP config
+// (constants/xpConfig.js) — same numbers as live check-ins and edits.
+// Non-habit entries (perfect day, showed-up — habit_id IS NULL) can't be
+// re-derived from check-ins, so they are kept and counted in the total.
 // XP can go negative — no floor
 const _backfillXPv2 = async (db) => {
   try {
@@ -399,22 +432,10 @@ const _backfillXPv2 = async (db) => {
     // Wrap in transaction for safety
     await db.execAsync('BEGIN TRANSACTION;');
     try {
-      // Clear old XP log
-      await db.execAsync('DELETE FROM xp_log;');
-
-      const NEW_XP = {
-        done:         1,
-        resisted:     2,
-        missed:      -2,
-        slip:        -5,
-        skipped:      0,  // intentional skip — no penalty
-        auto_skipped:-2,
-      };
-
-      const MILESTONE_XP = {
-        3: 3, 7: 5, 14: 8, 21: 10, 30: 15,
-        48: 10, 60: 20, 75: 15, 90: 30, 180: 50, 365: 100,
-      };
+      // Clear habit XP rows only — keep perfect-day / showed-up rows (habit_id NULL)
+      await db.execAsync('DELETE FROM xp_log WHERE habit_id IS NOT NULL;');
+      await db.execAsync("DELETE FROM xp_events WHERE event_key LIKE 'checkin:%' OR event_key LIKE 'milestone:%';");
+      const kept = await db.getFirstAsync('SELECT COALESCE(SUM(xp), 0) AS s FROM xp_log');
 
       // Recalculate from all checkins
       const checkins = await db.getAllAsync(`
@@ -424,22 +445,24 @@ const _backfillXPv2 = async (db) => {
         ORDER BY c.date ASC
       `);
 
-      let totalXP = 0;
+      let totalXP = kept?.s || 0;
 
       for (const c of checkins) {
         let xp = 0;
         if (c.status === 'skipped') {
           // WFO-managed skips = 0 XP, user-intentional skips = 0 XP
-          xp = (c.note && c.note.includes('WFO')) ? 0 : NEW_XP.skipped;
+          xp = (c.note && c.note.includes('WFO')) ? 0 : STATUS_XP.skipped;
         } else {
-          xp = NEW_XP[c.status] || 0;
+          // 'history:' rows = past days recorded by the one-time opportunity backfill (no XP)
+          xp = (c.note && c.note.startsWith('history:')) ? 0 : (STATUS_XP[c.status] || 0);
         }
 
         if (xp !== 0) {
           await db.runAsync(
-            'INSERT INTO xp_log (habit_id, xp, reason, date) VALUES (?, ?, ?, ?)',
-            [c.habit_id, xp, `v2: ${c.habit_name || 'habit'} — ${c.status}`, c.date]
+            'INSERT INTO xp_log (habit_id, xp, reason, date, event_key) VALUES (?, ?, ?, ?, ?)',
+            [c.habit_id, xp, `v2: ${c.habit_name || 'habit'} — ${c.status}`, c.date, `checkin:${c.habit_id}:${c.date}`]
           );
+          await db.runAsync('INSERT OR REPLACE INTO xp_events (event_key, xp) VALUES (?, ?)', [`checkin:${c.habit_id}:${c.date}`, xp]);
           totalXP += xp;
         }
       }
@@ -449,12 +472,13 @@ const _backfillXPv2 = async (db) => {
         'SELECT * FROM milestones ORDER BY achieved_at ASC'
       );
       for (const m of milestones) {
-        const xp = MILESTONE_XP[m.milestone_days] || 0;
+        const xp = milestoneXP(m.milestone_days);
         if (xp > 0) {
           await db.runAsync(
-            'INSERT INTO xp_log (habit_id, xp, reason, date) VALUES (?, ?, ?, ?)',
-            [m.habit_id, xp, `Milestone: ${m.milestone_days}d`, m.achieved_at]
+            'INSERT INTO xp_log (habit_id, xp, reason, date, event_key) VALUES (?, ?, ?, ?, ?)',
+            [m.habit_id, xp, `Milestone: ${m.milestone_days}d`, m.achieved_at, `milestone:${m.habit_id}:${m.milestone_days}`]
           );
+          await db.runAsync('INSERT OR REPLACE INTO xp_events (event_key, xp) VALUES (?, ?)', [`milestone:${m.habit_id}:${m.milestone_days}`, xp]);
           totalXP += xp;
         }
       }
@@ -536,7 +560,7 @@ const _seedDefaultSettings = async (db) => {
 // Nothing is destroyed — archives stay in the DB and in Export Backup.
 // Runs once via _seasonResetGuarded; also callable from Settings.
 const SEASON_ARCHIVE_TABLES = [
-  'checkins', 'xp_log', 'milestones', 'journey_milestones',
+  'checkins', 'xp_log', 'xp_events', 'milestones', 'journey_milestones',
   'slip_triggers', 'miss_logs', 'mood_logs', 'weekly_reflections',
   'streak_recovery',
 ];
@@ -552,11 +576,19 @@ export const runSeasonReset = async (db) => {
     for (const t of SEASON_ARCHIVE_TABLES) {
       // Archive table mirrors the live schema (+ archived_season marker)
       await db.execAsync(`CREATE TABLE IF NOT EXISTS ${t}_archive AS SELECT * FROM ${t} WHERE 0;`);
-      const acols = (await db.getAllAsync(`PRAGMA table_info(${t}_archive)`)).map(c => c.name);
+      let acols = (await db.getAllAsync(`PRAGMA table_info(${t}_archive)`)).map(c => c.name);
       if (!acols.includes('archived_season')) {
         await db.execAsync(`ALTER TABLE ${t}_archive ADD COLUMN archived_season INTEGER DEFAULT 1;`);
       }
-      await db.execAsync(`INSERT INTO ${t}_archive SELECT *, ${prevSeason} FROM ${t};`);
+      // Columns added to the live table after the archive was created (e.g. xp_log.event_key)
+      const lcols = (await db.getAllAsync(`PRAGMA table_info(${t})`)).map(c => c.name);
+      acols = (await db.getAllAsync(`PRAGMA table_info(${t}_archive)`)).map(c => c.name);
+      for (const c of lcols) {
+        if (!acols.includes(c)) await db.execAsync(`ALTER TABLE ${t}_archive ADD COLUMN ${c};`);
+      }
+      // Copy by column NAME (was SELECT * by position — breaks once columns are added)
+      const colList = lcols.join(', ');
+      await db.execAsync(`INSERT INTO ${t}_archive (${colList}, archived_season) SELECT ${colList}, ${prevSeason} FROM ${t};`);
       await db.execAsync(`DELETE FROM ${t};`);
     }
 
