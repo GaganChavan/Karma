@@ -86,7 +86,7 @@ const KnowKarmaScreen = ({ navigation }) => {
               </View>
               <View style={{ marginLeft: 'auto', alignItems: 'flex-end' }}>
                 <Text style={{ ...Typography.callout, color: colors.blue, fontWeight: '700' }}>⚡ {stats.totalXP} XP</Text>
-                <Text style={{ ...Typography.caption2, color: colors.textDim }}>{lv?.icon} {lv?.title}</Text>
+                <Text style={{ ...Typography.caption2, color: colors.textDim }}>Level {lv?.level} · {lv?.title}</Text>
               </View>
             </View>
           </View>

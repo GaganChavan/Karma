@@ -403,7 +403,7 @@ const SettingsScreen = ({ navigation }) => {
           <View style={s.separator} />
           <View style={s.row}>
             <Text style={s.rowLabel}>Level</Text>
-            <Text style={[s.rowValue, { color: gamStats?.levelInfo?.color }]}>{gamStats?.levelInfo?.icon} {gamStats?.levelInfo?.title} · {gamStats?.totalXP} XP</Text>
+            <Text style={[s.rowValue, { color: gamStats?.levelInfo?.color }]}>Level {gamStats?.levelInfo?.level} · {gamStats?.levelInfo?.title} · {gamStats?.totalXP} XP</Text>
           </View>
           <View style={s.separator} />
           <View style={s.row}>

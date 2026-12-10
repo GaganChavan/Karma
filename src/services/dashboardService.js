@@ -14,8 +14,7 @@ import { getDatabase } from '../database/database';
 import {
   getSetting, getAllHabits, getTodayCheckins, getOpportunities, isWin, getStreak,
 } from '../database/habitService';
-import { getKarmaScore, getKarmaTitle, getSeasonStart, MILESTONE_INFO } from './gamificationService';
-import { getRankInfo }   from '../constants/rankConfig';
+import { getKarmaScore, getKarmaTitle, getSeasonStart, MILESTONE_INFO, getCurrentLevel } from './gamificationService';
 import { isScheduledOn, appWeekday } from '../utils/schedule';
 import { getShloka }     from '../constants/shlokas';
 import { APP_BIRTH, GOAL_NAME, DEFAULT_NAME } from '../constants/appConfig';
@@ -42,7 +41,7 @@ export const getJourney = async () => {
   return {
     name: name || DEFAULT_NAME,
     xp,
-    rank: getRankInfo(xp),
+    level: await getCurrentLevel(xp),
     karma,
     title: getKarmaTitle(karma, goalName || GOAL_NAME),
   };

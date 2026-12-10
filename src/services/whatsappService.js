@@ -69,7 +69,7 @@ export const sendDailyWhatsApp = async (reportData) => {
     return `⬜ ${h.name} — not checked`;
   }).join('\n');
 
-  const level = levelInfo ? `${levelInfo.icon} ${levelInfo.title}` : '—';
+  const level = levelInfo ? `Level ${levelInfo.level} · ${levelInfo.title}` : '—';
 
   const message =
 `☸ *Karma — Daily Report*
@@ -131,7 +131,7 @@ ${bestHabit ? `💪 Best habit: ${bestHabit.name} (${bestHabit.rate}%)\n` : ''}$
 ${streakLines || '—'}
 
 ━━━━━━━━━━━━━━
-${levelInfo ? `${levelInfo.icon} ${levelInfo.title}\n` : ''}⚡ XP this week: +${weekXP}
+${levelInfo ? `Level ${levelInfo.level} · ${levelInfo.title}\n` : ''}⚡ XP this week: +${weekXP}
 🔱 Karma Score: ${karmaScorePrev} → ${karmaScore} (${scoreArrow})
 ━━━━━━━━━━━━━━
 ${topTrigger ? `\n🧠 *Your top trigger this week:* ${topTrigger}\n` : ''}

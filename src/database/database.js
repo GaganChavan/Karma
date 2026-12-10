@@ -488,6 +488,7 @@ const _backfillXPv2 = async (db) => {
         "INSERT OR REPLACE INTO settings (key, value) VALUES ('total_xp', ?)",
         [String(totalXP)]
       );
+      await db.runAsync("DELETE FROM settings WHERE key = 'level_held'");  // recomputed from new total
 
       await db.execAsync('COMMIT;');
 
@@ -595,6 +596,7 @@ export const runSeasonReset = async (db) => {
     const now = _localDateStr();
     const resets = [
       ['total_xp',            '0'],
+      ['level_held',          '1'],
       ['last_perfect_day',    ''],
       ['last_freeze_award',   ''],
       ['streak_freeze_count', '0'],
