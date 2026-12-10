@@ -8,6 +8,7 @@
 import { getDatabase }        from './database';
 import { statusXP, XP_VALUES } from '../constants/xpConfig';
 import { isScheduledOn, normaliseSchedule } from '../utils/schedule';
+import { heldLevel } from '../constants/rankConfig';
 
 // ── Timezone-safe date helpers ────────────────────────────────────────
 // toISOString() returns UTC — in IST (UTC+5:30) this gives YESTERDAY before 5:30 AM
@@ -360,6 +361,20 @@ export const _applyXPInTx = async (db, habitId, amount, reason, logDate = null, 
       : "INSERT INTO xp_log (habit_id, xp, reason, date, event_key) VALUES (?, ?, ?, datetime('now','localtime'), ?)",
     logDate ? [habitId, amount, reason || 'XP', logDate, eventKey] : [habitId, amount, reason || 'XP', eventKey]
   );
+  await _syncLevelInTx(db);
+};
+
+// Level protection: settings.level_held follows total_xp but only drops
+// once XP falls below the start of the level beneath it (rankConfig.heldLevel).
+// Runs inside every XP transaction, so the level sees each XP change.
+export const _syncLevelInTx = async (db) => {
+  const xp   = parseInt((await db.getFirstAsync("SELECT value FROM settings WHERE key = 'total_xp'"))?.value || '0', 10) || 0;
+  const prev = (await db.getFirstAsync("SELECT value FROM settings WHERE key = 'level_held'"))?.value || null;
+  const held = heldLevel(xp, prev);
+  if (String(held) !== prev) {
+    await db.runAsync("INSERT OR REPLACE INTO settings (key, value) VALUES ('level_held', ?)", [String(held)]);
+  }
+  return held;
 };
 
 // Settle one event to `target` XP. `legacyCurrent` = XP already credited for
@@ -646,8 +661,9 @@ export const reconcileXP = async () =>
   runXPTransaction(async (db) => {
     const ledger  = (await db.getFirstAsync('SELECT COALESCE(SUM(xp), 0) AS s FROM xp_log'))?.s || 0;
     const balance = parseInt((await db.getFirstAsync("SELECT value FROM settings WHERE key = 'total_xp'"))?.value || '0', 10);
-    if (ledger === balance) return { ok: true, total: ledger };
+    if (ledger === balance) { await _syncLevelInTx(db); return { ok: true, total: ledger }; }
     await db.runAsync("INSERT OR REPLACE INTO settings (key, value) VALUES ('total_xp', ?)", [String(ledger)]);
+    await _syncLevelInTx(db);
     await db.runAsync(
       "INSERT OR REPLACE INTO settings (key, value) VALUES ('xp_reconcile_last', ?)",
       [JSON.stringify({ at: _localDatetime(), balance, ledger, diff: ledger - balance })]

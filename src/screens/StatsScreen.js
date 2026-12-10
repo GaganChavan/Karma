@@ -452,7 +452,7 @@ const StatsScreen = ({ navigation }) => {
                 {levelInfo && (
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginTop: Spacing.md, paddingTop: Spacing.md, borderTopWidth: 1, borderTopColor: colors.separator }}>
                     <Text style={{ ...Typography.caption1, color: colors.textDim }}>
-                      {levelInfo.icon} {levelInfo.title} · {levelInfo.totalXP} XP lifetime
+                      Level {levelInfo.level} · {levelInfo.title} · {levelInfo.totalXP} XP lifetime
                     </Text>
                     {levelInfo.nextLevel && (
                       <View style={{ flex: 1, height: 3, backgroundColor: colors.backgroundElevated, borderRadius: Radius.full, overflow: 'hidden' }}>

@@ -210,6 +210,10 @@ const _restoreData = async (data) => {
     }
   }
 
+  // Level protection state belongs to the restored XP — drop this device's copy
+  // (the backup's own level_held, if any, is restored below).
+  await db.runAsync("DELETE FROM settings WHERE key = 'level_held'");
+
   // Restore settings (preserve device-specific ones)
   if (data.settings?.length > 0) {
     const preserve = ['splash_image_uri', 'splash_image_type', 'app_theme'];
@@ -248,6 +252,7 @@ export const clearAllData = async () => {
     DELETE FROM weekly_reflections;
     DELETE FROM streak_recovery;
     UPDATE settings SET value = '0'     WHERE key = 'total_xp';
+    DELETE FROM settings WHERE key = 'level_held';
     UPDATE settings SET value = ''      WHERE key = 'last_perfect_day';
     UPDATE settings SET value = '0'     WHERE key = 'streak_freeze_count';
     UPDATE settings SET value = ''      WHERE key = 'last_freeze_award';

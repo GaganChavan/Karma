@@ -797,11 +797,11 @@ const HomeScreen = ({ navigation }) => {
             <View style={{ gap: 5 }}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                 <Text style={{ ...Typography.caption1, color: colors.gold, fontWeight: '600' }}>
-                  ⚡ XP — {gamStats.totalXP} · {gamStats.levelInfo?.icon} {gamStats.levelInfo?.title}
+                  ⚡ {gamStats.totalXP} XP · Level {gamStats.levelInfo?.level} · {gamStats.levelInfo?.title}
                 </Text>
                 {gamStats.levelInfo?.nextLevel && (
                   <Text style={{ ...Typography.caption2, color: colors.textDim }}>
-                    → {gamStats.levelInfo.nextLevel.icon} {gamStats.levelInfo.nextLevel.minXP} XP
+                    → {gamStats.levelInfo.nextLevel.icon} at {gamStats.levelInfo.nextLevel.minXP} XP
                   </Text>
                 )}
               </View>

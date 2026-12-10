@@ -1,6 +1,6 @@
 // ─── KARMA APP — DASHBOARD (default tab) ─────────────────────────────
 // A personal command centre, not a report. Three questions:
-//   Where am I now?  → Your Journey (Rank · Karma · XP)
+//   Where am I now?  → Your Journey (Rank badge · Level · Gita title · Karma · XP)
 //   How is today?    → Today's Dharma
 //   What next?       → Karma trend · Habit Consistency · Krishna's Counsel
 // Progress is collapsed. Deep analysis → Full Analysis screen.
@@ -77,7 +77,7 @@ const DashboardScreen = ({ navigation }) => {
   }
 
   const { journey, today, trend, consistency, counsel, progress } = data;
-  const r = journey.rank;
+  const r = journey.level;
   const trendColor = { improving: colors.green, declining: colors.red, steady: colors.gold, new: colors.textDim }[trend.direction];
   const trendIcon = { improving: '▲', declining: '▼', steady: '▬', new: '•' }[trend.direction];
   const habits = allHabits ? consistency.habits : consistency.habits.slice(0, 3);
@@ -102,30 +102,46 @@ const DashboardScreen = ({ navigation }) => {
           </Text>
         </View>
 
-        {/* ══ 1. YOUR JOURNEY — class rank is the main badge ══ */}
+        {/* ══ 1. YOUR JOURNEY — rank badge · Level · Gita title ══ */}
         <View style={[styles.card, { backgroundColor: colors.goldAlpha15, borderColor: colors.gold + '55' }]}>
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <View style={[styles.rankBadge, { borderColor: r.color, shadowColor: r.color }]}>
-              <Text style={{ fontSize: r.cls.length >= 3 ? 24 : r.cls.length === 2 ? 30 : 38, fontWeight: '900', color: r.color, lineHeight: r.cls.length >= 3 ? 28 : 42 }}>{r.cls}</Text>
-              <Text style={{ fontSize: 8, color: r.color, letterSpacing: 1.2, fontWeight: '800' }}>CLASS</Text>
+            <View style={[styles.rankBadge, r.badgeIsName && { width: 96 }, { borderColor: r.color, shadowColor: r.color }]}>
+              {r.badgeIsName ? (
+                <Text style={{ fontSize: 15, fontWeight: '900', color: r.color, textAlign: 'center', lineHeight: 18, paddingHorizontal: 4 }}>
+                  {r.badge.split(' ').join('\n')}
+                </Text>
+              ) : (
+                <>
+                  <Text style={{ fontSize: 38, fontWeight: '900', color: r.color, lineHeight: 42 }}>{r.badge}</Text>
+                  <Text style={{ fontSize: 8, color: r.color, letterSpacing: 1.2, fontWeight: '800' }}>RANK</Text>
+                </>
+              )}
             </View>
             <View style={{ flex: 1, marginLeft: Spacing.lg }}>
-              <Text style={{ ...Typography.title3, color: colors.textPrimary }}>
-                Rank {r.rank}{r.stars > 0 ? <Text style={{ color: colors.gold }}>  {'★'.repeat(Math.min(r.stars, 5))}{r.stars > 5 ? ` ${r.stars}` : ''}</Text> : null}
-              </Text>
+              <Text style={{ ...Typography.title3, color: colors.textPrimary }}>Level {r.level}</Text>
               <Text style={{ ...Typography.callout, color: r.color, fontWeight: '700', marginTop: 2 }}>{r.title}</Text>
               <Text style={{ ...Typography.caption1, color: colors.textMuted, fontStyle: 'italic', marginTop: 1 }}>{r.meaning}</Text>
             </View>
           </View>
           <View style={{ marginTop: Spacing.lg }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
-              <Text style={{ ...Typography.caption1, color: colors.textMuted }}>{r.nextLabel} in {r.xpToNext} XP</Text>
+              <Text style={{ ...Typography.caption1, color: r.holding ? colors.textDim : colors.textMuted }}>{r.label}</Text>
               <Text style={{ ...Typography.caption2, color: colors.textDim }}>provisional</Text>
             </View>
-            <Bar pct={r.progress * 100} color={r.color} h={8} />
-            {r.nextClass && (
+            <Bar pct={r.progress * 100} color={r.holding ? colors.textDim : r.color} h={8} />
+            {r.holding && (
               <Text style={{ ...Typography.caption2, color: colors.textDim, marginTop: 6 }}>
-                Class {r.nextClass.cls} · {r.nextClass.title} at Rank {r.nextClass.atRank} ({r.nextClass.xpNeeded} XP away)
+                Level protected — you drop to Level {r.level - 1} only below {r.dropBelow} XP
+              </Text>
+            )}
+            {r.nextRank && (
+              <Text style={{ ...Typography.caption2, color: colors.textDim, marginTop: 6 }}>
+                Next rank · {r.nextRank.badge} at Level {r.nextRank.atLevel} ({r.nextRank.xpNeeded} XP away)
+              </Text>
+            )}
+            {r.nextTitle && (
+              <Text style={{ ...Typography.caption2, color: colors.textDim, marginTop: 2 }}>
+                Next title · {r.nextTitle.title} at Level {r.nextTitle.atLevel}
               </Text>
             )}
             <Text style={{ ...Typography.caption2, color: colors.textDim, marginTop: 2 }}>Karma title · {journey.title.icon} {journey.title.title}</Text>

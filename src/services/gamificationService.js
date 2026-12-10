@@ -14,6 +14,7 @@ import {
 } from '../database/habitService';
 import { XP_VALUES, checkinXPDelta } from '../constants/xpConfig';
 import { isScheduledOn } from '../utils/schedule';
+import { getLevelInfo } from '../constants/rankConfig';
 import { APP_BIRTH, GOAL_NAME }  from '../constants/appConfig';
 
 // ── Timezone-safe local date helper ──────────────────────────────────
@@ -105,6 +106,7 @@ export const getKarmaTitle = (karmaScore, goalName = null, daysSinceBirth = null
   };
 };
 
+/* DISABLED 2026-12-10 — old 7-step XP levels, replaced by Level 1–100 (rankConfig)
 // ── LEGACY LEVELS (secondary, XP-based) ───────────────────────────────
 export const LEVELS = [
   { level: 1, title: 'Seedling',     minXP:    0, icon: '🌱', color: '#8E8E93' },
@@ -128,6 +130,28 @@ export const getLevelFromXP = (xp) => {
     : 1;
   return { ...currentLevel, nextLevel, progress: Math.min(1, Math.max(0, progress)), totalXP };
 };
+
+*/
+
+// ── LEVEL (1–100, from rankConfig) ────────────────────────────────────
+// Level with protection: reads settings.level_held kept by habitService.
+export const getCurrentLevel = async (xp = null) => {
+  const [xpStr, held] = await Promise.all([
+    xp === null ? getSetting('total_xp') : Promise.resolve(String(xp)),
+    getSetting('level_held'),
+  ]);
+  return getLevelInfo(parseInt(xpStr || '0', 10) || 0, held);
+};
+
+// Shape used by Home / Stats / Settings / Celebration / WhatsApp.
+export const toLevelInfo = (info) => ({
+  ...info,
+  icon: info.rank,                       // rank letter (E … SSS)
+  title: info.title,                     // Gita title
+  totalXP: info.xp,
+  nextLevel: info.max ? null : { icon: `Lv ${info.level + 1}`, minXP: info.nextMin },
+});
+export const getLevelFromXP = (xp) => toLevelInfo(getLevelInfo(xp));   // no protection (fallback only)
 
 // ── CHECKIN XP CALCULATOR (single source of truth) ────────────────────
 export const calculateCheckinXP = (previousStatus, newStatus) => checkinXPDelta(previousStatus, newStatus);
@@ -584,7 +608,7 @@ export const getFullStats = async () => {
     ]);
     const daysSinceBirth = _daysSinceBirth();
     const totalXP    = parseInt(xpStr || '0');
-    const levelInfo  = getLevelFromXP(totalXP);
+    const levelInfo  = toLevelInfo(await getCurrentLevel(totalXP));
     const gn         = goalName || GOAL_NAME;
     const karmaTitle = getKarmaTitle(karmaScore, gn, daysSinceBirth);
     checkAndAwardJourneyBadges(karmaScore, daysSinceBirth).catch(() => {});

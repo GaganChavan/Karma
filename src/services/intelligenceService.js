@@ -21,7 +21,7 @@
 
 import { getDatabase }                  from '../database/database';
 import { getSetting, getStreak }        from '../database/habitService';
-import { getSeasonStart, getKarmaTitle, getKarmaScore } from './gamificationService';
+import { getSeasonStart, getKarmaTitle, getKarmaScore, getCurrentLevel } from './gamificationService';
 import { generateInsights }             from './insightsService';
 import { TRIGGER_OPTIONS, MISS_REASONS } from '../database/moodService';
 import { APP_BIRTH, GOAL_NAME, DEFAULT_NAME } from '../constants/appConfig';
@@ -79,6 +79,7 @@ const _rankFor = (karma) => {
   return { ...cur, next, progress, pointsToNext: next ? Math.max(0, next.min - karma) : 0 };
 };
 
+/* DISABLED 2026-12-10 — separate level curve; now uses Level 1–100 (rankConfig)
 // Numeric player level from XP: level n starts at 10·(n−1)² XP.
 const _levelFor = (xp) => {
   const x = Math.max(0, xp);
@@ -87,6 +88,7 @@ const _levelFor = (xp) => {
   const nextMin = 10 * level ** 2;
   return { level, xp, curMin, nextMin, progress: (x - curMin) / (nextMin - curMin), debt: xp < 0 ? -xp : 0 };
 };
+*/
 
 const _grade = (score) =>
   score >= 90 ? 'S' : score >= 80 ? 'A' : score >= 65 ? 'B' : score >= 50 ? 'C' : score >= 35 ? 'D' : 'E';
@@ -333,7 +335,8 @@ export const getSystemDashboard = async () => {
   const bestWeek = filled.length ? filled.reduce((a, b) => (b.pct > a.pct ? b : a)) : null;
   const thisWeek = weeks[7].pct;
   const lastWeek = weeks[6].pct;
-  const level = _levelFor(totalXP);
+  const lv = await getCurrentLevel(totalXP);
+  const level = { ...lv, debt: totalXP < 0 ? -totalXP : 0 };
   const seasonDay = Math.max(1, Math.floor((new Date(today + 'T00:00:00') - new Date(floor + 'T00:00:00')) / 86400000) + 1);
   const progress = { weeks, bestWeek, thisWeek, lastWeek, level, seasonDay, seasonWins: seasonWinsRow?.c || 0, totalXP };
 
