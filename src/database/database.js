@@ -40,22 +40,32 @@ export const NEW_NOTIF_CONFIGS = [
     message: 'Sunday. Close the week — what did it teach you?' },
 ];
 
+// One connection for the whole app. The open + setup runs ONCE and every
+// caller awaits the same promise. (Before: two screens calling at startup
+// could each open a connection; one was dropped and garbage-collected, and
+// queries on it failed with "Cannot use shared object that was already
+// released". _db was also handed out before migrations had finished.)
+let _dbPromise = null;
 export const getDatabase = async () => {
   if (_db) return _db;
-  try {
-    _db = await SQLite.openDatabaseAsync('karma.db');
-    await _initializeTables(_db);
-    await _runMigrations(_db);
-    await _seedDefaultSettings(_db);
-    await _backfillXPv2(_db);
-    await _seasonResetGuarded(_db);
-    await _migrateNotifConfigsV2(_db);
-    console.log('✅ Karma DB ready — Phase F-1');
-    return _db;
-  } catch (error) {
-    _db = null;
-    throw new Error(`Database failed: ${error.message}`);
+  if (!_dbPromise) {
+    _dbPromise = (async () => {
+      const db = await SQLite.openDatabaseAsync('karma.db');
+      await _initializeTables(db);
+      await _runMigrations(db);
+      await _seedDefaultSettings(db);
+      await _backfillXPv2(db);
+      await _seasonResetGuarded(db);
+      await _migrateNotifConfigsV2(db);
+      console.log('✅ Karma DB ready — Phase F-1');
+      _db = db;
+      return db;
+    })().catch((error) => {
+      _dbPromise = null;   // allow a retry
+      throw new Error(`Database failed: ${error.message}`);
+    });
   }
+  return _dbPromise;
 };
 
 const _initializeTables = async (db) => {
@@ -660,6 +670,8 @@ const _migrateNotifConfigsV2 = async (db) => {
 
 export const closeDatabase = async () => {
   if (_db) {
-    try { await _db.closeAsync(); _db = null; } catch {}
+    try { await _db.closeAsync(); } catch {}
   }
+  _db = null;
+  _dbPromise = null;
 };
