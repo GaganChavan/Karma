@@ -33,6 +33,8 @@ import { sendDailyWhatsApp, shouldShowDailyPrompt } from '../services/whatsappSe
 import { getTodayMood, shouldShowWeeklyReflection } from '../database/moodService';
 import { isWFOMode, applyWFOSkipsForToday, getActiveRecovery, offerStreakRecovery, progressRecovery } from '../services/wfoService';
 import { generateInsights } from '../services/insightsService';
+import { getPaths } from '../services/dashboardService';
+import { PATH_BY_KEY, PATH_TARGET } from '../constants/paths';
 import { scheduleDangerZoneAlert, scheduleConfigurableNotifications } from '../services/notificationService';
 import { setSetting } from '../database/habitService';
 // import DailyIntentScreen from './DailyIntentScreen';   // DISABLED 2026-12-08: Begin the Day
@@ -103,6 +105,7 @@ const HomeScreen = ({ navigation }) => {
   const [streaks,        setStreaks]         = useState({});
   const [punishment,     setPunishment]     = useState({});
   const [gamStats,       setGamStats]       = useState(null);
+  const [pathXP,         setPathXP]         = useState(null);   // Four Paths XP
   const [alterEgo,       setAlterEgo]       = useState('Gagan');
   const [loading,        setLoading]        = useState(true);
   const [refreshing,     setRefreshing]     = useState(false);
@@ -142,6 +145,7 @@ const HomeScreen = ({ navigation }) => {
         isWFOMode(),
         getSetting('wfo_city'),
       ]);
+      getPaths().then(setPathXP).catch(e => console.warn('paths:', e.message));
 
       if (wfo) await applyWFOSkipsForToday();
 
@@ -228,6 +232,7 @@ const HomeScreen = ({ navigation }) => {
 
     let res = {};
     try { res = await runPostCheckin(habitId); } catch {}
+    getPaths().then(setPathXP).catch(() => {});   // milestones / perfect day land after runPostCheckin
 
     // Danger-zone alert for break habits at streak day 2–3
     try {
@@ -813,6 +818,29 @@ const HomeScreen = ({ navigation }) => {
                   borderRadius: Radius.full,
                 }} />
               </View>
+
+              {/* Four Paths — XP per category, under XP: today · lifetime / 1000 */}
+              {pathXP && (
+                <View style={{ marginTop: 8, marginLeft: 14, paddingLeft: 10, borderLeftWidth: 1, borderLeftColor: colors.separator, gap: 8 }}>
+                  {pathXP.paths.map(p => (
+                    <View key={p.key} style={{ gap: 3 }}>
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Text style={{ ...Typography.caption1, color: p.color, fontWeight: '600' }}>
+                          {p.icon} {p.name} <Text style={{ color: colors.textDim, fontWeight: '400' }}>· {p.english}</Text>
+                        </Text>
+                        <Text style={{ ...Typography.caption2, color: colors.textDim }}>
+                          <Text style={{ color: p.today < 0 ? colors.red : p.today > 0 ? p.color : colors.textDim, fontWeight: '600' }}>
+                            {p.today > 0 ? `+${p.today}` : p.today < 0 ? `−${Math.abs(p.today)}` : '0'}
+                          </Text> today · <Text style={{ color: p.total < 0 ? colors.red : colors.textMuted }}>{p.total < 0 ? `−${Math.abs(p.total)}` : p.total}</Text> / {PATH_TARGET}
+                        </Text>
+                      </View>
+                      <View style={{ height: 3, backgroundColor: colors.separator, borderRadius: Radius.full, overflow: 'hidden' }}>
+                        <View style={{ height: '100%', width: `${Math.round(Math.max(0, Math.min(1, p.total / PATH_TARGET)) * 100)}%`, backgroundColor: p.color, borderRadius: Radius.full }} />
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              )}
             </View>
 
             {/* Karma Score bar */}
@@ -944,13 +972,16 @@ const HomeScreen = ({ navigation }) => {
                     letterSpacing: 1.5,
                     fontWeight: catAllDone ? '700' : '400',
                   }}>
-                    {catConfig.label}
+                    {PATH_BY_KEY[categoryKey]
+                      ? <>{PATH_BY_KEY[categoryKey].name.toUpperCase()}<Text style={{ fontWeight: '400', color: colors.textDim }}> · {catConfig.label}</Text></>
+                      : catConfig.label}
                   </Text>
+                  {/* DISABLED 2026-12-31: chariot subtitle — header now shows path name · category
                   {catConfig.chariot ? (
                     <Text style={{ ...Typography.caption2, color: colors.textDim, fontStyle: 'italic' }}>
                       · {catConfig.chariot}
                     </Text>
-                  ) : null}
+                  ) : null} */}
                 </View>
                 <View style={{
                   flexDirection: 'row', alignItems: 'center', gap: 4,
