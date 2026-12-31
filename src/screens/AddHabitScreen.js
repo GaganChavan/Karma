@@ -14,6 +14,7 @@ import { useTheme, Typography, Spacing, Radius, HabitColors, HabitIcons } from '
 import { createHabit, updateHabit, getHabitById, archiveHabit, setHabitCategory } from '../database/habitService';
 import { scheduleHabitNotification, cancelHabitNotification, requestNotificationPermission } from '../services/notificationService';
 import { WEEKDAYS, ALL_DAYS, normaliseSchedule } from '../utils/schedule';
+import { PATH_BY_KEY } from '../constants/paths';
 
 // SIP Categories — same as SIPMigrationScreen
 const SIP_CATEGORIES = [
@@ -286,6 +287,9 @@ const AddHabitScreen = ({ navigation, route }) => {
                       letterSpacing: 0.5,
                     }}>
                       {cat.label}
+                    </Text>
+                    <Text style={{ fontSize: 10, fontStyle: 'italic', color: selected ? cat.color : colors.textMuted }}>
+                      {PATH_BY_KEY[cat.key]?.name}
                     </Text>
                     <Text style={{ fontSize: 9, color: selected ? cat.color : colors.textDim, opacity: 0.8 }}>
                       {cat.desc}

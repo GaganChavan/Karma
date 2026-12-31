@@ -3,7 +3,8 @@
 //   1. Where am I now?          → getJourney()
 //   2. How am I doing today?    → getTodayDharma()
 //   3. What should I improve?   → getKarmaTrend(), getHabitConsistency(), getCounsel()
-// plus getProgress() for the collapsed progress card.
+// plus getProgress() for the collapsed progress card
+// and getPaths() for the Four Paths (XP per habit category).
 //
 // Small, independent functions. Karma comes from the canonical
 // getKarmaScore(); every rate uses the shared opportunity rule
@@ -18,6 +19,7 @@ import { getKarmaScore, getKarmaTitle, getSeasonStart, MILESTONE_INFO, getCurren
 import { isScheduledOn, appWeekday } from '../utils/schedule';
 import { getShloka }     from '../constants/shlokas';
 import { APP_BIRTH, GOAL_NAME, DEFAULT_NAME } from '../constants/appConfig';
+import { PATHS, PATH_BY_KEY } from '../constants/paths';
 
 const _ld = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const _today = () => _ld(new Date());
@@ -69,6 +71,40 @@ export const getTodayDharma = async () => {
   };
 };
 
+// ── Four Paths: XP per category (lifetime · today · 7 days · prior 7) ──
+// Same xp_log rows as total XP, grouped by the habit's category.
+// habit_id NULL → whole-day XP (showed up, perfect day).
+export const getPaths = async () => {
+  const today = _today();
+  const wk = _addDays(today, -6), pwk = _addDays(today, -13);
+  const db = await getDatabase();
+  const rows = await db.getAllAsync(
+    `SELECT CASE WHEN x.habit_id IS NULL THEN '_day' ELSE COALESCE(h.category, '_uncat') END AS k,
+            COALESCE(SUM(x.xp), 0) AS total,
+            COALESCE(SUM(CASE WHEN substr(x.date, 1, 10) = ? THEN x.xp ELSE 0 END), 0) AS today,
+            COALESCE(SUM(CASE WHEN substr(x.date, 1, 10) >= ? AND substr(x.date, 1, 10) <= ? THEN x.xp ELSE 0 END), 0) AS week,
+            COALESCE(SUM(CASE WHEN substr(x.date, 1, 10) >= ? AND substr(x.date, 1, 10) < ? THEN x.xp ELSE 0 END), 0) AS prev
+     FROM xp_log x LEFT JOIN habits h ON h.id = x.habit_id
+     GROUP BY k`,
+    [today, wk, today, pwk, wk]
+  ) || [];
+  const zero = () => ({ total: 0, today: 0, week: 0, prev: 0 });
+  const acc = { _day: zero(), _uncat: zero() };
+  PATHS.forEach(p => { acc[p.key] = zero(); });
+  rows.forEach(r => {
+    const k = acc[r.k] && (r.k === '_day' || PATH_BY_KEY[r.k]) ? r.k : '_uncat';
+    ['total', 'today', 'week', 'prev'].forEach(f => { acc[k][f] += r[f] || 0; });
+  });
+  const paths = PATHS.map(p => ({ ...p, ...acc[p.key], trend: acc[p.key].week - acc[p.key].prev }));
+  const maxTotal = Math.max(1, ...paths.map(p => p.total));
+  paths.forEach(p => { p.share = Math.max(0, p.total) / maxTotal; });
+  return {
+    paths,
+    wholeDay: acc._day,
+    uncategorised: acc._uncat.total || acc._uncat.week ? acc._uncat : null,
+  };
+};
+
 // ── 3a. Karma trend: this 30 days vs the 30 before ────────────────────
 export const getKarmaTrend = async () => {
   const today = _today();
@@ -116,7 +152,7 @@ export const getHabitConsistency = async () => {
 
 // ── 3c. Krishna's Counsel: ONE insight + ONE action ───────────────────
 // Picks the single most important thing from recent behaviour.
-export const getCounsel = async ({ consistency, trend } = {}) => {
+export const getCounsel = async ({ consistency, trend, paths } = {}) => {
   const today = _today();
   const floor = await _floor();
   const opps = await getOpportunities(_from(floor, _addDays(today, -59)), _addDays(today, -1));
@@ -155,6 +191,15 @@ export const getCounsel = async ({ consistency, trend } = {}) => {
     return pick(`Only ${honesty}% of your due days were logged this month.`, 'Log every day — even the misses. An honest miss teaches; a silent one hides.', 'missed');
   if (trend?.direction === 'declining')
     return pick(trend.message, 'Shorten today: choose your three core habits and win only those.', 'punish1');
+  // a path whose XP went backwards over the last 7 days
+  const slipping = (paths?.paths || []).filter(p => p.week < 0).sort((a, b) => a.week - b.week)[0] || null;
+  if (slipping) {
+    const where = slipping.total < 0 ? 'has fallen below zero' : 'is slipping';
+    const lost  = `−${Math.abs(slipping.week)} XP this week`;
+    return slipping.key === 'conscious'
+      ? pick(`${slipping.name} ${where} — ${lost}.`, 'Never slip twice. Guard the hour you are weakest, tonight.', 'slipped')
+      : pick(`${slipping.name} (${slipping.english}) ${where} — ${lost}.`, `Win one ${slipping.english.toLowerCase()} habit first thing tomorrow. Take the path back.`, 'missed');
+  }
   if (weakest)
     return pick(`"${weakest.name}" is at ${weakest.rate}% this month.`, `For the next 7 days, do a 2-minute version of "${weakest.name}". Win the action, not the volume.`, 'missed');
   if (recovery !== null && recovery < 50)
@@ -192,9 +237,9 @@ export const getProgress = async () => {
 
 // ── Everything for the dashboard ──────────────────────────────────────
 export const getDashboard = async () => {
-  const [journey, today, trend, consistency, progress] = await Promise.all([
-    getJourney(), getTodayDharma(), getKarmaTrend(), getHabitConsistency(), getProgress(),
+  const [journey, today, trend, consistency, progress, paths] = await Promise.all([
+    getJourney(), getTodayDharma(), getKarmaTrend(), getHabitConsistency(), getProgress(), getPaths(),
   ]);
-  const counsel = await getCounsel({ consistency, trend });
-  return { journey, today, trend, consistency, counsel, progress };
+  const counsel = await getCounsel({ consistency, trend, paths });
+  return { journey, today, trend, consistency, counsel, progress, paths };
 };

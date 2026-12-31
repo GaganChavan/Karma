@@ -1,7 +1,7 @@
 // ─── KARMA APP — DASHBOARD (default tab) ─────────────────────────────
 // A personal command centre, not a report. Three questions:
 //   Where am I now?  → Your Journey (Rank badge · Level · Gita title · Karma · XP)
-//   How is today?    → Today's Dharma
+//   How is today?    → Today's Dharma · Four Paths (XP per category)
 //   What next?       → Karma trend · Habit Consistency · Krishna's Counsel
 // Progress is collapsed. Deep analysis → Full Analysis screen.
 // Data: services/dashboardService.js
@@ -16,6 +16,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { useTheme, Typography, Spacing, Radius } from '../constants/colors';
 import { DateUtils }      from '../utils/dateUtils';
 import { getDashboard }   from '../services/dashboardService';
+import { PATH_LINE }      from '../constants/paths';
 
 const pctColor = (p, c) => (p === null || p === undefined ? c.textDim : p >= 70 ? c.green : p >= 40 ? c.gold : c.red);
 const STATUS_LABEL = { steady: 'steady', building: 'building', attention: 'needs attention', new: 'new' };
@@ -76,7 +77,9 @@ const DashboardScreen = ({ navigation }) => {
     );
   }
 
-  const { journey, today, trend, consistency, counsel, progress } = data;
+  const { journey, today, trend, consistency, counsel, progress, paths } = data;
+  const signed = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${Math.abs(n)}` : '0');
+  const xpText = (n) => (n < 0 ? `−${Math.abs(n).toLocaleString('en-IN')}` : n.toLocaleString('en-IN'));
   const r = journey.level;
   const trendColor = { improving: colors.green, declining: colors.red, steady: colors.gold, new: colors.textDim }[trend.direction];
   const trendIcon = { improving: '▲', declining: '▼', steady: '▬', new: '•' }[trend.direction];
@@ -188,6 +191,48 @@ const DashboardScreen = ({ navigation }) => {
             </>
           )}
         </TouchableOpacity>
+
+        {/* ══ 2b. FOUR PATHS — XP per category ══ */}
+        {paths && (
+          <View style={card}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
+              <Label color={colors.gold}>FOUR PATHS</Label>
+              <Text style={{ ...Typography.caption2, color: colors.textDim }}>lifetime · this week</Text>
+            </View>
+            <Text style={{ ...Typography.caption1, color: colors.textMuted, fontStyle: 'italic', marginBottom: Spacing.md }}>“{PATH_LINE}”</Text>
+            {paths.paths.map(p => (
+              <View key={p.key} style={{ marginBottom: Spacing.md }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <Text style={{ fontSize: 17, width: 26, textAlign: 'center' }}>{p.icon}</Text>
+                  <Text style={{ ...Typography.subheadline, color: colors.textPrimary, fontWeight: '700', flex: 1, marginLeft: 6 }}>
+                    {p.name} <Text style={{ ...Typography.caption1, color: colors.textMuted, fontWeight: '400' }}>· {p.english}</Text>
+                  </Text>
+                  <Text style={{ ...Typography.subheadline, fontWeight: '700', color: p.total < 0 ? colors.red : colors.textPrimary }}>{xpText(p.total)} XP</Text>
+                </View>
+                <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 5, paddingLeft: 32, gap: 10 }}>
+                  <Bar pct={p.share * 100} color={p.color} h={6} />
+                  <Text style={{ ...Typography.caption1, width: 64, textAlign: 'right', color: p.week < 0 ? colors.red : p.week > 0 ? colors.green : colors.textDim }}>
+                    {signed(p.week)}{p.trend > 0 ? ' ↑' : p.trend < 0 ? ' ↓' : ''}
+                  </Text>
+                </View>
+              </View>
+            ))}
+            {paths.uncategorised && (
+              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: Spacing.sm }}>
+                <Text style={{ fontSize: 15, width: 26, textAlign: 'center', color: colors.textDim }}>?</Text>
+                <Text style={{ ...Typography.footnote, color: colors.textMuted, flex: 1, marginLeft: 6 }}>Uncategorised · set a category on the habit</Text>
+                <Text style={{ ...Typography.footnote, color: colors.textMuted }}>{xpText(paths.uncategorised.total)} XP</Text>
+              </View>
+            )}
+            <View style={{ flexDirection: 'row', alignItems: 'center', paddingTop: Spacing.md, borderTopWidth: 1, borderTopColor: colors.separator }}>
+              <Text style={{ fontSize: 17, width: 26, textAlign: 'center', color: colors.gold }}>☸</Text>
+              <Text style={{ ...Typography.footnote, color: colors.textSecondary, fontWeight: '600', flex: 1, marginLeft: 6 }}>
+                Whole-day <Text style={{ ...Typography.caption1, color: colors.textMuted, fontWeight: '400' }}>· showed up, perfect days</Text>
+              </Text>
+              <Text style={{ ...Typography.footnote, color: colors.textSecondary, fontWeight: '600' }}>{xpText(paths.wholeDay.total)} XP</Text>
+            </View>
+          </View>
+        )}
 
         {/* ══ 3. KARMA ══ */}
         <View style={card}>
